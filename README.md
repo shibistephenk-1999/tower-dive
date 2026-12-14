@@ -14,6 +14,18 @@ Jump off an 800 m brutalist tower with no parachute, glide through the storm, an
 
 Phones get on-screen buttons.
 
+## Multiplayer rooms
+
+Use the panel at the top right:
+
+1. **Create room** gives you a 4-character code and an invite link.
+2. Friends **Join** with the code, or by opening the link.
+3. Everyone clicks **Ready up**. When all are ready, the host clicks **Start round**.
+4. A 3-2-1 countdown runs and everyone jumps together with the same wind.
+5. Results show when the last diver lands. Ready up again for the next round.
+
+Players who aren't in a room share an "open sky" and see each other.
+
 ## Play locally
 
 Needs Node 18 or newer. There is nothing to install.

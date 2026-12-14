@@ -101,10 +101,12 @@ server.on('upgrade', (req, sock) => {
 });
 
 // ---- multiplayer ----
-const players = new Map(); // id -> {id,name,x,y,z,yaw,pitch,roll,alive,ws,joined}
+// Players with no room share an "open sky". Rooms: create -> share code -> everyone readies up -> host starts a synced round.
+const players = new Map(); // id -> {id,name,x,y,z,yaw,pitch,roll,alive,ready,room,ws}
 const board = new Map();   // key -> {name,best,wins,plays}
+const rooms = new Map();   // code -> {code,hostId,phase,members:Set,results:Map,timer}
 let nextId = 1;
-const MAX_PLAYERS = 64;
+const MAX_PLAYERS = 200, ROOM_MAX = 16, COUNTDOWN_MS = 3500, ROUND_MAX_MS = 150000;
 
 const num = (v, lim, d = 0) => {
   v = Number(v);
@@ -117,12 +119,47 @@ const cleanName = (n) => {
 };
 const send = (ws, obj) => { if (ws.readyState === 1) { try { ws.send(JSON.stringify(obj)); } catch (e) {} } };
 const broadcast = (obj) => { const s = JSON.stringify(obj); for (const p of players.values()) if (p.ws.readyState === 1) { try { p.ws.send(s); } catch (e) {} } };
+const roomSend = (r, obj) => { const s = JSON.stringify(obj); for (const id of r.members) { const p = players.get(id); if (p && p.ws.readyState === 1) { try { p.ws.send(s); } catch (e) {} } } };
 
 function topBoard() {
   return [...board.values()]
-    .sort((a, b) => a.best - b.best || b.wins - a.wins)
+    .sort((a, b) => b.wins - a.wins || a.best - b.best)
     .slice(0, 10)
     .map((e) => ({ name: e.name, best: Math.round(e.best * 100) / 100, wins: e.wins, plays: e.plays }));
+}
+function newCode() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (;;) { let c = ''; for (let i = 0; i < 4; i++) c += A[crypto.randomInt(A.length)]; if (!rooms.has(c)) return c; }
+}
+function roomView(r) {
+  return {
+    type: 'room', code: r.code, hostId: r.hostId, phase: r.phase,
+    players: [...r.members].map((id) => { const p = players.get(id); return { id, name: p.name, ready: !!p.ready, done: r.results.has(id) }; }),
+  };
+}
+function leaveRoom(p) {
+  const r = rooms.get(p.room); p.room = null; p.ready = false;
+  if (!r) return;
+  r.members.delete(p.id);
+  if (!r.members.size) { clearTimeout(r.timer); rooms.delete(r.code); return; }
+  if (r.hostId === p.id) r.hostId = [...r.members][0];
+  if (r.phase !== 'lobby') maybeEndRound(r);
+  roomSend(r, roomView(r));
+}
+function maybeEndRound(r) {
+  if (r.phase === 'lobby') return;
+  for (const id of r.members) if (!r.results.has(id)) return;
+  endRound(r);
+}
+function endRound(r) {
+  if (r.phase === 'lobby') return;
+  clearTimeout(r.timer);
+  const results = [...r.members].map((id) => r.results.get(id) || { name: players.get(id).name, win: false, dist: null, kmh: null, dnf: true });
+  results.sort((a, b) => (b.win - a.win) || ((a.dist ?? 1e9) - (b.dist ?? 1e9)));
+  roomSend(r, { type: 'round', code: r.code, results });
+  r.phase = 'lobby'; r.results = new Map();
+  for (const id of r.members) players.get(id).ready = false;
+  roomSend(r, roomView(r));
 }
 
 wss.on('connection', (ws) => {
@@ -133,42 +170,98 @@ wss.on('connection', (ws) => {
     try { m = JSON.parse(data.toString()); } catch (e) { return; }
     if (!m || typeof m !== 'object') return;
     if (m.type === 'join') {
-      if (me) { me.name = cleanName(m.name); return; }
+      if (me) { me.name = cleanName(m.name); const r = rooms.get(me.room); if (r) roomSend(r, roomView(r)); return; }
       if (players.size >= MAX_PLAYERS) { ws.close(1013); return; }
-      me = { id: nextId++, name: cleanName(m.name), x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, alive: true, ws };
+      me = { id: nextId++, name: cleanName(m.name), x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, alive: true, ready: false, room: null, ws };
       players.set(me.id, me);
       send(ws, { type: 'welcome', id: me.id });
       send(ws, { type: 'leaderboard', list: topBoard() });
-    } else if (!me) {
       return;
-    } else if (m.type === 'state') {
-      me.x = num(m.x, 1e5); me.y = num(m.y, 1e5); me.z = num(m.z, 1e5);
-      me.yaw = num(m.yaw, 1e3); me.pitch = num(m.pitch, 1e3); me.roll = num(m.roll, 1e3);
-      me.alive = m.alive !== false;
-    } else if (m.type === 'result') {
-      const dist = num(m.dist, 1e6, NaN);
-      if (!Number.isFinite(dist) || dist < 0) return;
-      const key = me.name.toLowerCase();
-      let e = board.get(key);
-      if (!e) { e = { name: me.name, best: Infinity, wins: 0, plays: 0 }; board.set(key, e); }
-      e.plays++;
-      if (m.win === true) e.wins++;
-      if (dist < e.best) e.best = dist;
-      if (board.size > 2000) { // keep memory bounded: drop worst
-        const worst = [...board.entries()].sort((a, b) => b[1].best - a[1].best)[0];
-        board.delete(worst[0]);
+    }
+    if (!me) return;
+    switch (m.type) {
+      case 'state':
+        me.x = num(m.x, 1e5); me.y = num(m.y, 1e5); me.z = num(m.z, 1e5);
+        me.yaw = num(m.yaw, 1e3); me.pitch = num(m.pitch, 1e3); me.roll = num(m.roll, 1e3);
+        me.alive = m.alive !== false;
+        break;
+      case 'create': {
+        if (me.room) leaveRoom(me);
+        const r = { code: newCode(), hostId: me.id, phase: 'lobby', members: new Set([me.id]), results: new Map(), timer: null };
+        rooms.set(r.code, r); me.room = r.code; me.ready = false;
+        send(ws, roomView(r));
+        break;
       }
-      broadcast({ type: 'leaderboard', list: topBoard() });
+      case 'joinRoom': {
+        const code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+        const r = rooms.get(code);
+        if (!r) return send(ws, { type: 'error', msg: 'Room ' + (code || '?') + ' not found' });
+        if (r.members.has(me.id)) return send(ws, roomView(r));
+        if (r.phase !== 'lobby') return send(ws, { type: 'error', msg: 'Round in progress. Try again in a moment.' });
+        if (r.members.size >= ROOM_MAX) return send(ws, { type: 'error', msg: 'Room is full' });
+        if (me.room) leaveRoom(me);
+        r.members.add(me.id); me.room = r.code; me.ready = false;
+        roomSend(r, roomView(r));
+        break;
+      }
+      case 'leaveRoom':
+        leaveRoom(me); send(ws, { type: 'room', code: null });
+        break;
+      case 'ready': {
+        const r = rooms.get(me.room);
+        if (!r || r.phase !== 'lobby') return;
+        me.ready = !!m.ready; roomSend(r, roomView(r));
+        break;
+      }
+      case 'start': {
+        const r = rooms.get(me.room);
+        if (!r || r.hostId !== me.id || r.phase !== 'lobby') return;
+        const notReady = [...r.members].filter((id) => !players.get(id).ready);
+        if (notReady.length) return send(ws, { type: 'error', msg: 'Waiting on: ' + notReady.map((id) => players.get(id).name).join(', ') });
+        r.phase = 'countdown'; r.results = new Map();
+        const seed = crypto.randomInt(1, 2 ** 31), order = [...r.members];
+        order.forEach((id, slot) => send(players.get(id).ws, { type: 'start', seed, slot, in: COUNTDOWN_MS }));
+        roomSend(r, roomView(r));
+        r.timer = setTimeout(() => { r.phase = 'running'; roomSend(r, roomView(r)); r.timer = setTimeout(() => endRound(r), ROUND_MAX_MS); }, COUNTDOWN_MS);
+        break;
+      }
+      case 'result': {
+        const dist = num(m.dist, 1e6, NaN);
+        if (!Number.isFinite(dist) || dist < 0) return;
+        const win = m.win === true, kmh = num(m.kmh, 2000, 0);
+        const key = me.name.toLowerCase();
+        let e = board.get(key);
+        if (!e) { e = { name: me.name, best: Infinity, wins: 0, plays: 0 }; board.set(key, e); }
+        e.plays++;
+        if (win) { e.wins++; if (dist < e.best) e.best = dist; }
+        if (board.size > 2000) { const worst = [...board.entries()].sort((a, b) => a[1].wins - b[1].wins)[0]; board.delete(worst[0]); }
+        broadcast({ type: 'leaderboard', list: topBoard() });
+        const r = rooms.get(me.room);
+        if (r && r.phase !== 'lobby' && !r.results.has(me.id)) {
+          r.results.set(me.id, { name: me.name, win, dist: Math.round(dist * 10) / 10, kmh: Math.round(kmh) });
+          roomSend(r, roomView(r));
+          maybeEndRound(r);
+        }
+        break;
+      }
     }
   });
-  ws.on('close', () => { if (me) players.delete(me.id); });
+  ws.on('close', () => { if (me) { leaveRoom(me); players.delete(me.id); } });
 });
 
+// Positions: room members see their room; everyone else shares the open sky.
 setInterval(() => {
   if (!players.size) return;
-  const list = [];
-  for (const p of players.values()) list.push({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, roll: p.roll });
-  broadcast({ type: 'players', list });
+  const groups = new Map();
+  for (const p of players.values()) {
+    const k = p.room || '';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(p);
+  }
+  for (const list of groups.values()) {
+    const s = JSON.stringify({ type: 'players', list: list.map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, roll: p.roll })) });
+    for (const p of list) if (p.ws.readyState === 1) { try { p.ws.send(s); } catch (e) {} }
+  }
 }, 100);
 
 server.listen(PORT, () => console.log('Tower Dive listening on port ' + PORT));

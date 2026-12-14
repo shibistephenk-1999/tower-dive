@@ -116,7 +116,7 @@ scene.fog = new THREE.FogExp2(0x4a4540, 0.00105);
 const camera = new THREE.PerspectiveCamera(66, innerWidth / innerHeight, 0.3, 9000);
 
 const lines = $('lines'), lg = lines.getContext('2d');
-let composer = null, bloom = null, smaa = null, dpr = Math.min(devicePixelRatio, 2);
+let composer = null, bloom = null, smaa = null, ao = null, lens = null, dpr = Math.min(devicePixelRatio, 2);
 function resize() {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
@@ -226,7 +226,32 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 16), new THREE.Sha
     }`
 }));
 sky.renderOrder = -1; scene.add(sky);
+// reflections: bake the storm sky into an environment map so metal, visors and wet streets reflect it
+{
+  const pm = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
+  const envSky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), sky.material); envScene.add(envSky);
+  const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(60, 2, 4), new THREE.MeshBasicMaterial({ color: 0xffb060 }));
+  glowStrip.position.set(0, -2, -45); envScene.add(glowStrip);
+  scene.environment = pm.fromScene(envScene, .03).texture; pm.dispose();
+}
 
+{
+  const puffTex = makeTex(128, 128, (g, w, h) => {
+    for (let i = 0; i < 26; i++) {
+      const x = 30 + Math.random() * 68, y = 34 + Math.random() * 60, r = 14 + Math.random() * 30;
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(255,255,255,.22)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+    }
+  });
+  const puffMats = [0x6d737b, 0x7d838b, 0x5d636b].map(c => new THREE.SpriteMaterial({ map: puffTex, color: c, transparent: true, opacity: .5, depthWrite: false }));
+  for (let i = 0; i < 170; i++) {
+    const sp = new THREE.Sprite(puffMats[i % 3]);
+    const sc = 90 + Math.random() * 230; sp.scale.set(sc, sc * .6, 1);
+    sp.position.set((Math.random() - .5) * 1800, 360 + Math.random() * 380, 500 - Math.random() * 2200);
+    sp.material.rotation = Math.random() * TAU; scene.add(sp);
+  }
+}
 for (const [y, op, sc] of [[470, .5, 1], [640, .32, 1.6]]) {
   const t = cloudMap.clone(); t.needsUpdate = true; t.repeat.set(6 * sc, 6 * sc);
   const cl = new THREE.Mesh(new THREE.PlaneGeometry(7000, 7000), new THREE.MeshBasicMaterial({ map: t, color: 0x8c9098, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide }));
@@ -235,7 +260,7 @@ for (const [y, op, sc] of [[470, .5, 1], [640, .32, 1.6]]) {
 }
 
 // ---------- lights ----------
-const hemi = new THREE.HemisphereLight(0x8592a0, 0x14110e, 0.6); scene.add(hemi);
+const hemi = new THREE.HemisphereLight(0x8592a0, 0x14110e, 0.38); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffc48e, 2.4);
 const SUN_OFF = new THREE.Vector3(-320, 260, 170);
 sun.castShadow = true;
@@ -245,7 +270,7 @@ sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
 // ---------- ground ----------
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), new THREE.MeshStandardMaterial({ map: asphaltMap, color: 0x9a9a9a, roughness: .62, metalness: .15 }));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), new THREE.MeshStandardMaterial({ map: asphaltMap, color: 0x8e8e8e, roughness: .34, metalness: .25, envMapIntensity: 1.3 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 const plaza = new THREE.Mesh(new THREE.PlaneGeometry(120, POOL_DIST + 90), new THREE.MeshStandardMaterial({ map: plazaMap, roughness: .8, metalness: .05 }));
 plaza.rotation.x = -Math.PI / 2; plaza.position.set(0, 0.03, -POOL_DIST / 2); plaza.receiveShadow = true; scene.add(plaza);
@@ -289,7 +314,7 @@ beaconTop.position.set(6, PLAT_TOP + 71, 8); scene.add(beaconTop);
   const N = 320, geo = new THREE.BoxGeometry(1, 1, 1); geo.translate(0, .5, 0);
   const mat = new THREE.MeshStandardMaterial({ map: cityMap, emissiveMap: cityEmit, emissive: 0xffffff, emissiveIntensity: 1.1, roughness: .85, metalness: .2 });
   const city = new THREE.InstancedMesh(geo, mat, N), m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  let i = 0;
+  let i = 0; const roofs = [];
   while (i < N) {
     const a = Math.random() * TAU, d = 420 + Math.pow(Math.random(), .7) * 2200;
     p.set(Math.cos(a) * d, 0, Math.sin(a) * d);
@@ -298,8 +323,11 @@ beaconTop.position.set(6, PLAT_TOP + 71, 8); scene.add(beaconTop);
     const w = 24 + Math.random() * 50, h = 30 + Math.pow(Math.random(), 2) * 260;
     s.set(w, h, 24 + Math.random() * 50); q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * .4);
     city.setMatrixAt(i++, m.compose(p, q, s));
+    if (h > 120) roofs.push(new THREE.Vector3(p.x, h + 1.5, p.z));
   }
   scene.add(city);
+  const rb = new THREE.InstancedMesh(new THREE.SphereGeometry(1.6, 8, 6), avMat, roofs.length), mt = new THREE.Matrix4();
+  roofs.forEach((v, k) => rb.setMatrixAt(k, mt.makeTranslation(v.x, v.y, v.z))); scene.add(rb);
 }
 
 // ---------- pool / target ----------
@@ -310,7 +338,30 @@ for (const [w, d, x, z] of [
   [POOL_W, 6, 0, -(POOL_L / 2 + 3)], [POOL_W, 6, 0, POOL_L / 2 + 3]]) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(w, .8, d), deckMat); b.position.set(x, .4, z); b.receiveShadow = b.castShadow = true; poolG.add(b);
 }
-const waterMat = new THREE.MeshStandardMaterial({ color: 0x0b9cc4, emissive: 0x0a88ad, emissiveIntensity: 1.7, roughness: .06, metalness: .2 });
+const waterMat = new THREE.ShaderMaterial({
+  uniforms: { time: { value: 0 }, deep: { value: new THREE.Color(0x02364a) }, shallow: { value: new THREE.Color(0x27d4ff) }, sky: { value: new THREE.Color(0x9fb3c4) } },
+  vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: `uniform float time; uniform vec3 deep; uniform vec3 shallow; uniform vec3 sky; varying vec3 vW;
+    void main(){
+      vec2 p = vW.xz * 0.55;
+      float t = time;
+      float hx = cos(p.x*3.1+t*1.7)*3.1*0.5 + cos((p.x+p.y)*4.7+t*2.1)*4.7*0.25 + cos(p.x*7.3-p.y*2.1+t*3.3)*7.3*0.08;
+      float hz = cos(p.y*2.3-t*1.3)*2.3*0.5 + cos((p.x+p.y)*4.7+t*2.1)*4.7*0.25 - cos(p.x*7.3-p.y*2.1+t*3.3)*2.1*0.08;
+      vec3 n = normalize(vec3(-hx*0.06, 1.0, -hz*0.06));
+      vec3 v = normalize(cameraPosition - vW);
+      float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+      vec2 q = p * 2.2 + n.xz * 3.0;
+      float caus = pow(abs(sin(q.x*3.0 + t) * sin(q.y*3.3 - t*1.2) + sin((q.x-q.y)*2.1 + t*0.7)*0.5), 3.0);
+      vec3 col = mix(deep, shallow, 0.55 + 0.25*sin(p.x*0.3) ) * 1.7;
+      col += vec3(0.75, 0.95, 1.0) * caus * 0.55;
+      col = mix(col, sky * 1.4, fres * 0.6);
+      vec3 h = normalize(v + normalize(vec3(-0.4, 0.8, 0.3)));
+      col += vec3(1.0, 0.95, 0.85) * pow(max(dot(n, h), 0.0), 120.0) * 3.0;
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
+});
 const water = new THREE.Mesh(new THREE.PlaneGeometry(POOL_W, POOL_L), waterMat);
 water.rotation.x = -Math.PI / 2; water.position.y = WATER_Y; water.receiveShadow = true; poolG.add(water);
 const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
@@ -364,6 +415,7 @@ function makeDiver(suit = 0x16191d, accent = 0xffb020) {
   const torso = cap(.19, .48, mSuit); torso.position.y = .36; torso.scale.set(1.18, 1, .78); body.add(torso);
   const rig = box(.34, .46, .13, mGear); rig.position.set(0, .38, .15); body.add(rig);
   const stripe = box(.36, .035, .14, mAcc); stripe.position.set(0, .56, .16); body.add(stripe);
+  const strobe = new THREE.Mesh(new THREE.SphereGeometry(.045, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); strobe.position.set(0, .66, .23); body.add(strobe);
   const pelvis = cap(.17, .1, mSuit); pelvis.position.y = -.04; pelvis.scale.set(1.22, 1, .82); body.add(pelvis);
   const head = new THREE.Group(); head.position.y = .86; body.add(head);
   const helm = shadowed(new THREE.Mesh(new THREE.SphereGeometry(.15, 18, 14), mGear)); helm.scale.set(1, 1.08, 1.05); head.add(helm);
@@ -382,7 +434,7 @@ function makeDiver(suit = 0x16191d, accent = 0xffb020) {
   for (const l of [legL, legR]) { const b = box(.13, .09, .28, mGear); b.position.set(0, .02, -.06); l.tip.add(b); }
   const wingGeo = new THREE.BufferGeometry(); wingGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(27), 3));
   const wings = new THREE.Mesh(wingGeo, mWing); wings.castShadow = true; wings.frustumCulled = false; body.add(wings);
-  return { yawG, rollG, pitchG, body, head, armL, armR, legL, legR, wings, seed: Math.random() * 100, mats: [mSuit, mGear, mAcc, mVisor, mWing] };
+  return { yawG, rollG, pitchG, body, head, armL, armR, legL, legR, wings, strobe, seed: Math.random() * 100, mats: [mSuit, mGear, mAcc, mVisor, mWing] };
 }
 const FIX = { sL: new THREE.Vector3(-.24, .62, 0), sR: new THREE.Vector3(.24, .62, 0), hL: new THREE.Vector3(-.15, -.1, 0), hR: new THREE.Vector3(.15, -.1, 0), cr: new THREE.Vector3(0, -.22, 0) };
 function updateWings(d) {
@@ -419,6 +471,7 @@ function poseDiver(d, mode, P, dt, t) {
   set(d.legL.root.rotation, 'x', -arL * .4); set(d.legR.root.rotation, 'x', -arL * .4);
   set(d.legL.joint.rotation, 'x', knee + turb * .1 * n(13, 8)); set(d.legR.joint.rotation, 'x', knee + turb * .1 * n(12, 9));
   set(d.head.rotation, 'x', headX);
+  d.strobe.visible = ((t + d.seed) % 1.3) < .07;
   updateWings(d);
 }
 
@@ -530,16 +583,20 @@ function sfx(type) {
 // ---------- state ----------
 const S = {
   state: 'ready', pos: new THREE.Vector3(), yaw: 0, pitch: .45, roll: 0, h: 0, v: 0,
-  wind: new THREE.Vector2(), tFly: 0, tEnd: 0, shake: 0, result: null, flare: 0
+  wind: new THREE.Vector2(), locked: false, roundTimer: 0, tFly: 0, tEnd: 0, shake: 0, result: null, flare: 0
 };
 const camLook = new THREE.Vector3(), corpse = new THREE.Vector3();
 let orbit = 0;
 
-function reset() {
+function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function reset(seed, slot) {
+  if (S.locked && seed == null) return;
+  const rnd = seed != null ? mulberry32(seed) : Math.random;
   S.state = 'ready'; S.h = 0; S.v = 0; S.pitch = .15; S.roll = 0; S.tFly = 0; S.tEnd = 0; S.shake = 0; S.result = null; S.flare = 0;
-  S.pos.set((Math.random() - .5) * 18, PLAT_TOP + .95, -PLAT / 2 + 1);
-  S.yaw = (Math.random() - .5) * 1.2;
-  const wa = Math.random() * TAU, ws = 2 + Math.random() * 5.5; S.wind.set(Math.cos(wa) * ws, Math.sin(wa) * ws);
+  const sx = slot != null ? ((slot % 8) - 3.5) * 3.4 : (Math.random() - .5) * 18, sz = slot != null ? Math.floor(slot / 8) * 2.6 : 0;
+  S.pos.set(sx, PLAT_TOP + .95, -PLAT / 2 + 1 + sz);
+  S.yaw = (rnd() - .5) * 1.2;
+  const wa = rnd() * TAU, ws = 2 + rnd() * 5.5; S.wind.set(Math.cos(wa) * ws, Math.sin(wa) * ws);
   me.yawG.visible = true; crater.visible = false; ripple.material.opacity = 0;
   me.mats.forEach(m => { m.transparent = false; m.opacity = 1; });
   $('flash').style.transition = 'none'; $('flash').style.opacity = 0;
@@ -553,7 +610,7 @@ function showTitle() {
     <h1>Tower<span class="acc">/</span>Dive</h1>
     <div class="sub">${TOWER_H} m &middot; no chute &middot; one target</div>
     <div class="keys"><b>W</b> push forward <b>S</b> flare <b>A</b><b>D</b> carve <b>R</b> reset<br>
-    Enter the water under ${SAFE_KMH} km/h vertical. Anything else is concrete.</div>
+    Enter the water under ${SAFE_KMH} km/h vertical. Anything else is concrete.<br>Multiplayer: create or join a room in the panel, top right.</div>
     <div class="cta">[ ${touch ? 'TAP JUMP' : 'SPACE'} ] DEPLOY</div>`;
 }
 function jump() {
@@ -576,7 +633,7 @@ function finish(kind, info) {
   fl.style.transition = 'none'; fl.style.opacity = kind === 'win' ? .35 : .85;
   requestAnimationFrame(() => { fl.style.transition = 'opacity 1.2s ease-out'; fl.style.opacity = 0; });
   $('warn').style.display = 'none';
-  try { if (window.towerDive && typeof window.towerDive.onFinish === 'function') window.towerDive.onFinish({ win: kind === 'win', dist: info.dist }); } catch (e) {}
+  try { if (window.towerDive && typeof window.towerDive.onFinish === 'function') window.towerDive.onFinish({ win: kind === 'win', dist: info.dist, kmh: info.kmh }); } catch (e) {}
   setTimeout(() => showResult(kind, info), 1100);
 }
 function showResult(kind, info) {
@@ -604,15 +661,18 @@ const keys = Object.create(null);
 const key = (...c) => c.some(k => keys[k]) ? 1 : 0;
 function action() {
   audioInit(); if (AC && AC.state === 'suspended') AC.resume();
+  if (S.locked) return;
   if (S.state === 'ready') jump();
   else if ((S.state === 'dead' || S.state === 'win') && S.tEnd > 1.2) reset();
 }
 addEventListener('keydown', e => {
+  const tg = e.target && e.target.tagName;
+  if (tg === 'INPUT' || tg === 'TEXTAREA') return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys[e.code] = true;
   if (e.code === 'Space') action();
-  if (e.code === 'KeyR') reset();
+  if (e.code === 'KeyR' && !S.locked) reset();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -680,6 +740,14 @@ function updateRemotes(dt, t) {
 window.towerDive = Object.assign(window.towerDive || {}, {
   getState: () => ({ pos: { x: S.pos.x, y: S.pos.y, z: S.pos.z }, yaw: S.yaw, pitch: S.pitch, roll: S.roll, state: S.state, alive: S.state !== 'dead' }),
   setRemotePlayers,
+  unlockAudio: () => { audioInit(); if (AC && AC.state === 'suspended') AC.resume(); },
+  // multiplayer round: same wind and heading for everyone, own slot on the deck, auto-jump on GO
+  startRound: (seed, slot, delayMs) => {
+    clearTimeout(S.roundTimer);
+    S.locked = false; reset(seed, slot); S.locked = true;
+    $('screen').className = 'hidden';
+    S.roundTimer = setTimeout(() => { S.locked = false; if (S.state === 'ready') jump(); }, Math.max(0, delayMs | 0));
+  },
   getPoolPosition: () => ({ x: POOL.x, z: POOL.z, r: Math.min(POOL_W, POOL_L) / 2, w: POOL_W, l: POOL_L })
 });
 if (!('onFinish' in window.towerDive)) window.towerDive.onFinish = null;
@@ -760,8 +828,26 @@ try {
   composer = new EffectComposer(renderer);
   composer.setPixelRatio(dpr); composer.setSize(innerWidth, innerHeight);
   composer.addPass(new RenderPass(scene, camera));
-  bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .75, .55, .82);
+  try {
+    const { GTAOPass } = await import('three/addons/postprocessing/GTAOPass.js');
+    ao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+    ao.updateGtaoMaterial({ radius: 1.2, distanceExponent: 1.5, thickness: 1.5, scale: 1.2 });
+    composer.addPass(ao);
+  } catch (e) { ao = null; }
+  bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .8, .55, .8);
   composer.addPass(bloom);
+  try {
+    const { ShaderPass } = await import('three/addons/postprocessing/ShaderPass.js');
+    lens = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, amount: { value: .003 } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
+        void main(){ vec2 d = vUv - 0.5; vec2 o = d * amount * dot(d, d) * 6.0;
+          vec4 c = texture2D(tDiffuse, vUv); c.r = texture2D(tDiffuse, vUv + o).r; c.b = texture2D(tDiffuse, vUv - o).b;
+          gl_FragColor = c; }`
+    });
+    composer.addPass(lens);
+  } catch (e) { lens = null; }
   composer.addPass(new OutputPass());
   smaa = new SMAAPass(innerWidth * dpr, innerHeight * dpr);
   composer.addPass(smaa);
@@ -773,6 +859,7 @@ function adaptQuality(rawDt) {
   ftAvg += (rawDt * 1000 - ftAvg) * .05; dprTimer += rawDt;
   if (dprTimer < 1.5) return; dprTimer = 0;
   const max = Math.min(devicePixelRatio, 2); let next = dpr;
+  if (ftAvg > 19 && ao && ao.enabled) { ao.enabled = false; return; } // shed the most expensive effect first
   if (ftAvg > 19) next = Math.max(.6, dpr - .15);
   else if (ftAvg < 12.5) next = Math.min(max, dpr + .1);
   if (Math.abs(next - dpr) > .01) {
@@ -804,16 +891,26 @@ function updateRain(dt) {
   rGeo.attributes.position.needsUpdate = true;
 }
 let boltT = 6 + Math.random() * 8, bolt = 0;
+const boltLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe8f0ff, transparent: true, fog: false }));
+boltLine.visible = false; boltLine.frustumCulled = false; scene.add(boltLine);
+function makeBolt() {
+  const a = Math.random() * TAU, d = 700 + Math.random() * 1400, pts = [];
+  let x = Math.cos(a) * d + camera.position.x, z = Math.sin(a) * d + camera.position.z, y = 1400;
+  while (y > 0) { pts.push(new THREE.Vector3(x, y, z)); y -= 30 + Math.random() * 70; x += (Math.random() - .5) * 90; z += (Math.random() - .5) * 90; }
+  pts.push(new THREE.Vector3(x, 0, z));
+  boltLine.geometry.dispose(); boltLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+}
 function updateStorm(dt) {
   boltT -= dt;
   if (boltT <= 0) {
-    boltT = 7 + Math.random() * 14; bolt = 1;
+    boltT = 7 + Math.random() * 14; bolt = 1; makeBolt();
     if (AC) setTimeout(() => sfx('thunder'), 400 + Math.random() * 1800);
   }
   const f = bolt > 0 ? bolt * (.6 + .4 * Math.sin(bolt * 40)) : 0;
   bolt = Math.max(0, bolt - dt * 2.4);
   sky.material.uniforms.flash.value = f;
-  hemi.intensity = .6 + f * 2.2;
+  hemi.intensity = .38 + f * 2.4;
+  boltLine.visible = f > .15; boltLine.material.opacity = Math.min(1, f * 1.4);
 }
 
 // ---------- loop ----------
@@ -887,12 +984,13 @@ renderer.setAnimationLoop(() => {
   }
   sGeo.attributes.position.needsUpdate = true;
   streaks.material.opacity = .35 * intensity;
+  if (lens) lens.uniforms.amount.value = .003 + intensity * .03;
   updateParts(dt);
   if (ripple.material.opacity > 0) { ripple.scale.multiplyScalar(1 + dt * 2.2); ripple.material.opacity = Math.max(0, ripple.material.opacity - dt * .45); }
 
   // ambience
   avMat.color.setRGB(Math.sin(t * 3.2) > .2 ? 1 : .12, .1, .06);
-  waterMat.emissiveIntensity = 1.6 + Math.sin(t * 2.1) * .15 + Math.sin(t * 5.3) * .06;
+  waterMat.uniforms.time.value = t;
   beam.material.opacity = .06 + Math.sin(t * 1.4) * .02;
   for (const cl of scene.userData.clouds) { cl.userData.tex.offset.x += S.wind.x * dt * .00004; cl.userData.tex.offset.y += S.wind.y * dt * .00004; }
   sky.position.copy(camera.position);
