@@ -706,7 +706,7 @@ function poseRig(d, mode, P, dt, t) {
     R.mode = 'stand'; R.mixer.update(dt); return;
   }
   if (R.mode === 'stand' && R.idle) R.idle.stop();
-if (!mode.startsWith('emote:')) d.body.rotation.y = 0;
+if (!mode.startsWith('emote:')) { d.body.rotation.y = 0; d.body.position.y = 0; }
   R.mode = mode;
   const k = clamp((P.ang - .46) / 1.09, 0, 1), flare = P.flare || 0, roll = P.roll || 0;
   const turb = mode === 'fly' ? clamp((P.spd || 0) / 70, 0, 1) : 0;
@@ -739,7 +739,7 @@ function poseEmote(d, em, dt, t) {
   if (em === 'cheer') { L = -1.25 + Math.sin(t * 6) * .12; Rr = -1.25 + Math.sin(t * 6 + 1) * .12; eL = eR = .25; hd = .15; }
   else if (em === 'wave') { L = 1.25; Rr = -1.35; eR = .6 + w * .5; hd = .1; }
   else if (em === 'dance') { const a = Math.sin(t * 7); L = a * 1.2; Rr = -a * 1.2; eL = eR = .9; sp = Math.sin(t * 14) * .08; yaw = Math.sin(t * 3.5) * .6; }
-  else if (em === 'laugh') { L = 1.05; Rr = 1.05; eL = eR = 1.5; sp = .35 + Math.abs(Math.sin(t * 13)) * .2; hd = .3 + Math.sin(t * 13) * .1; }
+  else if (em === 'laugh') { const beat = Math.abs(Math.sin(t * 6)); L = 1.15; eL = 2.0; Rr = .45; eR = .05; sp = .4 + beat * .35 + Math.sin(t * 22) * .05; hd = -.2 + beat * .25; }
   else if (em === 'flex') { L = 0; Rr = 0; eL = eR = 1.7 + Math.sin(t * 4) * .1; sp = -.08; hd = .1; }
   const r = Math.min(1, dt * 8);
   e.L += (L - e.L) * r; e.R += (Rr - e.R) * r; e.eL += (eL - e.eL) * r; e.eR += (eR - e.eR) * r; e.sp += (sp - e.sp) * r; e.hd += (hd - e.hd) * r; e.yaw += (yaw - e.yaw) * r;
@@ -749,7 +749,13 @@ function poseEmote(d, em, dt, t) {
     const l = B[side + 'UpLeg']; bendBone(l, AX.z, (l ? l.side : 1) * .06); bendBone(B[side + 'Leg'], AX.x, 0);
   }
   bendBone(B.Head, AX.x, e.hd); bendBone(B.Spine1, AX.x, e.sp);
-  d.body.rotation.y = e.yaw;
+  if (em === 'laugh') {  // right arm points forward at whoever missed, body bounces with each "ha"
+    const ra = B.RightArm; if (ra) { _qa.setFromAxisAngle(AX.y, ra.side * 1.35); _qb.copy(ra.pqi).multiply(_qa).multiply(ra.pq); ra.b.quaternion.copy(_qb).multiply(ra.rest); }
+    d.body.position.y = Math.abs(Math.sin(t * 11)) * .08;
+  } else d.body.position.y = 0;
+  let face = e.yaw;
+  if (em === 'laugh' && d.laughAt) face = wrap(Math.atan2(-(d.laughAt.x - d.yawG.position.x), -(d.laughAt.z - d.yawG.position.z)) - d.yawG.rotation.y);
+  d.body.rotation.y += (face - d.body.rotation.y) * Math.min(1, dt * 5);
 }
 // floating speech bubble ("HAHA!") above a diver
 function bubble(d, text, t) {
@@ -760,10 +766,10 @@ function bubble(d, text, t) {
     g.fillStyle = '#e8222e'; g.font = 'italic 800 44px "Barlow Condensed", Impact, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('HAHA!', 128, 40);
     const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
     d.bub = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, depthTest: false, transparent: true }));
-    d.bub.scale.set(1.6, .6, 1); d.bub.renderOrder = 10; scene.add(d.bub);
+    d.bub.scale.set(2.4, .9, 1); d.bub.renderOrder = 10; scene.add(d.bub);
   }
   d.bub.visible = !!text;
-  if (text) { d.yawG.getWorldPosition(d.bub.position); d.bub.position.y += 1.5 + Math.sin(t * 8) * .06; }
+  if (text) { d.yawG.getWorldPosition(d.bub.position); d.bub.position.y += 1.9 + Math.sin(t * 8) * .08; }
 }
 
 function makeDiver(suit = 0x16191d, accent = 0xffb020) {
@@ -932,6 +938,19 @@ function windAudio(spd) {
   windGain.gain.setTargetAtTime(Math.min(.6, spd / 100), t, .12);
   windFilter.frequency.setTargetAtTime(180 + spd * 24, t, .12);
 }
+function laughSfx(vol = .35) {
+  if (!AC) return;
+  try {
+    const t0 = AC.currentTime;
+    for (let i = 0; i < 6; i++) {
+      const t = t0 + i * .17, o = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
+      o.type = 'sawtooth'; o.frequency.setValueAtTime(300 - i * 12 + Math.random() * 20, t); o.frequency.exponentialRampToValueAtTime(190 - i * 8, t + .12);
+      f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 1.4;
+      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .13);
+      o.connect(f).connect(g).connect(AC.destination); o.start(t); o.stop(t + .15);
+    }
+  } catch (e) {}
+}
 function sfx(type) {
   if (!AC) return;
   try {
@@ -1055,7 +1074,7 @@ function finish(kind, info) {
   try { if (window.towerDive && typeof window.towerDive.onFinish === 'function') window.towerDive.onFinish({ win: kind === 'win', dist: info.dist, kmh: info.kmh }); } catch (e) {}
   S.lastResult = [kind, info]; S.spec = -1; S.emote = kind === 'win' ? 'cheer' : ''; S.emoteT = 0;
   if (kind === 'win') feed((info.flop ? 'BELLY FLOP! ' : 'SPLASH! ') + 'You hit the pool · ' + info.dist.toFixed(1) + ' m', 'w');
-  else for (const b of bots) if (b.state === 'win') { b.emote = 'laugh'; b.emoteT = 4; }
+  else { let any = false; for (const b of bots) if (b.state === 'win') { b.emote = 'laugh'; b.emoteT = 5; b.d.laughAt = S.pos; any = true; } if (any) { laughSfx(.3); feed('The rivals are laughing at you', 'd'); } }
   $('emotebar').style.display = 'flex'; $('bars').style.display = 'none'; $('tape').style.display = 'none';
 }
 function openResults() { if (!S.lastResult || S.shown) return; S.shown = true; $('emotebar').style.display = 'none'; showResult(...S.lastResult); }
@@ -1099,7 +1118,10 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Space') action();
   if (e.code === 'KeyR' && !S.locked) reset();
-  if (S.state === 'win' && !S.shown && EMOTE_KEYS[e.code]) { S.emote = EMOTE_KEYS[e.code]; S.emoteT = 4; }
+  if (S.state === 'win' && !S.shown && EMOTE_KEYS[e.code]) {
+    S.emote = EMOTE_KEYS[e.code]; S.emoteT = 6;
+    if (S.emote === 'laugh') { const tgt = bots.find(b => b.state === 'dead') || bots.find(b => b.state === 'flying'); me.laughAt = tgt ? tgt.pos : null; laughSfx(.4); }
+  }
   if ((S.state === 'win' || S.state === 'dead') && !S.shown && e.code === 'KeyC') { S.spec = S.spec + 1 >= bots.length ? -1 : S.spec + 1; }
   if ((S.state === 'win' || S.state === 'dead') && !S.shown && (e.code === 'Enter' || e.code === 'NumpadEnter')) openResults();
   if (e.code === 'KeyB' && S.state === 'ready' && !S.locked) { botsOn = !botsOn; botsReset(); showTitle(); }
@@ -1234,9 +1256,9 @@ function updateBots(dt, t) {
       if (r) {
         b.state = r.kind; b.res = r.info;
         feed(b.name + ' · ' + (r.kind === 'win' ? (r.info.flop ? 'BELLY FLOP · ' : 'SPLASH · ') + r.info.dist.toFixed(1) + ' M' : r.info.short), r.kind === 'win' ? 'w' : 'd');
-        if (r.kind === 'win') { b.emote = 'cheer'; b.emoteT = 2.5; }
+        if (r.kind === 'win') { const loser = S.state === 'dead' ? S : bots.find(o => o.state === 'dead'); if (loser) { b.emote = 'laugh'; b.emoteT = 5; b.d.laughAt = loser.pos; laughSfx(.25); if (loser === S) feed(b.name + ' is laughing at you', 'd'); } else { b.emote = 'cheer'; b.emoteT = 2.5; } }
         else { // everyone already in the pool laughs at the miss
-          for (const o of bots) if (o !== b && o.state === 'win') { o.emote = 'laugh'; o.emoteT = 4; }
+          let any = false; for (const o of bots) if (o !== b && o.state === 'win') { o.emote = 'laugh'; o.emoteT = 5; o.d.laughAt = b.pos; any = true; } if (any) laughSfx(.25);
           if (S.state === 'win') feed('Press 3 to laugh at ' + b.name, '');
         }
       }
