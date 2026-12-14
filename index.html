@@ -522,10 +522,11 @@ function updateWings(d) {
 function poseDiver(d, mode, P, dt, t) {
   const r = Math.min(1, dt * 6);
   const set = (o, p, v) => { o[p] += (v - o[p]) * r; };
-  const k = P.k || 0, roll = P.roll || 0, flare = P.flare || 0;
+  if (P.ang == null) P.ang = .46;
+  const k = clamp((P.ang - .46) / 1.09, 0, 1), roll = P.roll || 0, flare = P.flare || 0;
   let pitch, sA, sL, arA, arL, knee, elbow, headX;
   if (mode === 'stand') { pitch = 0; sA = .1; sL = .05; arA = 0; arL = 0; knee = -.05; elbow = -.2; headX = .35; }
-  else if (mode === 'fly') { pitch = -Math.PI / 2 + .16 - k * .85 + flare * .5; sA = 1 - k * .78 + flare * .12; sL = 1 - k * .65; arA = .55 - k * .3; arL = .7 - k * .45; knee = -(.2 + .45 * (1 - k)); elbow = -.2 - flare * .5; headX = -.55; }
+  else if (mode === 'fly') { pitch = -Math.PI / 2 - (P.ang - .46) * 1.4 + flare * .35; sA = 1 - k * .78 + flare * .12; sL = 1 - k * .65; arA = .55 - k * .3; arL = .7 - k * .45; knee = -(.2 + .45 * (1 - k)); elbow = -.2 - flare * .5; headX = -.55; }
   else if (mode === 'victory') { pitch = 0; sA = 1.55 + Math.sin(t * 6 + d.seed) * .08; sL = .12; arA = .15; arL = 0; knee = -.05; elbow = -.25; headX = -.25; }
   else { pitch = -Math.PI / 2; sA = .5; sL = .3; arA = -.15; arL = 0; knee = -.1; elbow = -.5; headX = .2; }
   const turb = mode === 'fly' ? clamp((P.spd || 0) / 70, 0, 1) : 0;
@@ -665,7 +666,7 @@ function reset(seed, slot) {
   if (S.locked && seed == null) return;
   const rnd = seed != null ? mulberry32(seed) : Math.random;
   S.lastResult = null; S.botSig = '';
-  S.state = 'ready'; S.h = 0; S.v = 0; S.pitch = .15; S.roll = 0; S.tFly = 0; S.tEnd = 0; S.shake = 0; S.result = null; S.flare = 0;
+  S.state = 'ready'; S.h = 0; S.v = 0; S.spd = 12; S.ang = .46; S.pitch = .46; S.roll = 0; S.tFly = 0; S.tEnd = 0; S.shake = 0; S.result = null; S.flare = 0;
   const sx = slot != null ? ((slot % 8) - 3.5) * 3.4 : (Math.random() - .5) * 18, sz = slot != null ? Math.floor(slot / 8) * 2.6 : 0;
   S.pos.set(sx, PLAT_TOP + .95, -PLAT / 2 + 1 + sz);
   S.yaw = (rnd() - .5) * 1.2;
@@ -690,7 +691,7 @@ function showTitle() {
 }
 function jump() {
   botsLaunch(0);
-  S.state = 'flying'; S.h = 12; S.v = -2; S.tFly = 0;
+  S.state = 'flying'; S.h = 12; S.v = -2; S.spd = 14; S.ang = .3; S.tFly = 0;
   $('screen').className = 'hidden';
   $('telemetry').style.display = 'block'; $('tape').style.display = 'block';
 }
@@ -792,7 +793,7 @@ function setRemotePlayers(list) {
       const acc = new THREE.Color().setHSL(hashHue(id + p.name), .85, .55);
       const d = makeDiver(0x1b1e22, acc.getHex()); scene.add(d.yawG);
       const tag = nameTag(p.name || 'DIVER', acc); scene.add(tag);
-      r = { d, tag, pos: new THREE.Vector3(+p.x || 0, +p.y || 0, +p.z || 0), tgt: new THREE.Vector3(), yaw: +p.yaw || 0, tYaw: 0, pitch: .45, roll: 0, tPitch: .45, tRoll: 0, last: new THREE.Vector3(), spd: 0 };
+      r = { d, tag, pos: new THREE.Vector3(+p.x || 0, +p.y || 0, +p.z || 0), tgt: new THREE.Vector3(), yaw: +p.yaw || 0, tYaw: 0, pitch: .46, roll: 0, tPitch: .46, tRoll: 0, last: new THREE.Vector3(), spd: 0 };
       remotes.set(id, r);
     }
     r.tgt.set(+p.x || 0, +p.y || 0, +p.z || 0); r.tYaw = +p.yaw || 0; r.tPitch = +p.pitch || 0; r.tRoll = +p.roll || 0;
@@ -811,7 +812,7 @@ function updateRemotes(dt, t) {
     r.spd = r.spd * .9 + (r.last.distanceTo(r.pos) / Math.max(dt, 1e-3)) * .1;
     const mode = r.pos.y > PLAT_TOP + .5 && r.spd < 3 ? 'stand' : r.pos.y < 1.2 && r.spd < 2 ? 'limp' : 'fly';
     r.d.yawG.position.copy(r.pos); r.d.yawG.rotation.y = r.yaw;
-    poseDiver(r.d, mode, { spd: r.spd, k: clamp((r.pitch + .05) / 1.35, 0, 1), roll: r.roll, flare: r.pitch < .05 ? 1 : 0 }, dt, t);
+    poseDiver(r.d, mode, { spd: r.spd, ang: r.pitch, roll: r.roll, flare: r.pitch < .3 ? 1 : 0 }, dt, t);
     r.tag.position.set(r.pos.x, r.pos.y + 1.5, r.pos.z);
   }
 }
@@ -840,7 +841,7 @@ function botsReset(rnd) {
   rnd = rnd || Math.random;
   for (const b of bots) {
     b.d.yawG.visible = b.tag.visible = botsOn;
-    b.state = 'ready'; b.res = null; b.sink = 0; b.h = 0; b.v = 0; b.pitch = .15; b.roll = 0; b.flare = 0; b.tFly = 0;
+    b.state = 'ready'; b.res = null; b.sink = 0; b.h = 0; b.v = 0; b.spd = 12; b.ang = .46; b.pitch = .46; b.roll = 0; b.flare = 0; b.tFly = 0;
     const side = [-1, 1, 2][b.i];
     b.pos.set(side * 5.5 + (S.pos.x > 0 ? -6 : 6), PLAT_TOP + .95, -PLAT / 2 + 1.2 + (b.i === 2 ? 2.4 : 0));
     b.yaw = S.yaw + (rnd() - .5) * .5;
@@ -860,27 +861,22 @@ function botThink(b) {
   const tx = POOL.x + b.aimOff * Math.cos(b.seed) - S.wind.x * wf * tLeft * .8;
   const tz = POOL.z + b.aimOff * Math.sin(b.seed) - S.wind.y * wf * tLeft * .8;
   const dx = tx - b.pos.x, dz = tz - b.pos.z, d = Math.hypot(dx, dz);
-  let rel = wrap(Math.atan2(-dx, -dz) - b.yaw);
+  const rel = wrap(Math.atan2(-dx, -dz) - b.yaw);
   const need = d / Math.max(y, 1);
+  const pullOut = 25 + b.v * 1.1;              // height needed to level out of a dive
   let dive = 0, flare = 0;
-  if (y > 45) {
-    if (need < 1.75) {
-      if (d < 220) rel += b.spiral * clamp((1.85 - need) * 2.2, .5, 1.45);   // too high near target: orbit it
-      else { rel += Math.sin(b.tFly * .7 + b.seed) * b.weave * .9; }          // too high far out: S-turns
-    }
-    if (need < 1.9 && need > 1.0 && d > 220) dive = 1;
-  } else if (need < 1.75) dive = 1;
-  let steer = clamp(-rel * 2.4, -1, 1);
-  const flareAt = b.flareAlt + Math.max(0, b.v - 19) * 1.1;
+  if (y > pullOut) dive = clamp((1.95 - need) * 1.1, 0, .95) * b.skill + (need < 1.95 ? (1 - b.skill) * .3 : 0);
+  if (Math.abs(rel) > 1.2) dive = Math.min(dive, .3);   // turn before diving
+  const steer = clamp(-rel * 2.4, -1, 1);
+  const flareAt = b.flareAlt + Math.max(0, b.v - 19) * .9;
   if (y < flareAt && b.tFly > 3) flare = 1;
   return { dive, flare, steer };
 }
-
 function updateBots(dt, t) {
   const now = performance.now();
   for (const b of bots) {
     if (!botsOn) continue;
-    if (b.state === 'ready' && b.launchAt && now >= b.launchAt) { b.state = 'flying'; b.h = 12; b.v = -2; b.launchAt = 0; }
+    if (b.state === 'ready' && b.launchAt && now >= b.launchAt) { b.state = 'flying'; b.h = 12; b.v = -2; b.spd = 14; b.ang = .3; b.launchAt = 0; }
     if (b.state === 'flying') {
       const c = botThink(b);
       fly(b, c.dive, c.flare, c.steer, dt);
@@ -894,7 +890,7 @@ function updateBots(dt, t) {
     else b.d.yawG.position.copy(b.pos);
     b.d.yawG.rotation.y = b.yaw;
     const mode = b.state === 'ready' ? 'stand' : b.state === 'dead' ? 'limp' : b.state === 'win' ? (b.sink > .5 ? 'victory' : 'fly') : 'fly';
-    poseDiver(b.d, mode, { spd: Math.hypot(b.h, b.v), k: clamp((b.pitch + .05) / 1.35, 0, 1), roll: b.roll, flare: b.flare }, dt, t);
+    poseDiver(b.d, mode, { spd: Math.hypot(b.h, b.v), ang: b.ang, roll: b.roll, flare: b.flare }, dt, t);
     b.tag.position.set(b.pos.x, b.pos.y + 1.5, b.pos.z);
     b.tag.visible = true;
   }
@@ -927,21 +923,23 @@ if (!('onFinish' in window.towerDive)) window.towerDive.onFinish = null;
 // ---------- simulation ----------
 // shared flight model (player and bots): o has pos, yaw, pitch, roll, h, v, flare, tFly
 function fly(o, dive, flare, steer, dt) {
+  // o.ang = flight-path angle below horizontal: 0.18 flare, 0.46 glide (2:1), up to ~90 deg straight down while W is held
   o.flare += ((flare ? 1 : 0) - o.flare) * Math.min(1, dt * 5);
-  // pitch param: -0.05 = flare, 0.15 = neutral glide, 1.3 = full forward push (W)
-  const tp = flare ? -.05 : .15 + dive * 1.15;
-  o.pitch += (tp - o.pitch) * Math.min(1, dt * 2.4);
+  const stalled = flare && o.spd < 25;
+  const tA = stalled ? 1.0 : flare ? .18 : .46 + clamp(dive, 0, 1) * (Math.PI / 2 - .48);
+  o.ang += (tA - o.ang) * Math.min(1, dt * (dive ? 1.4 : 1.9));
   o.roll += (steer * .75 - o.roll) * Math.min(1, dt * 2.8);
   o.yaw -= o.roll * dt * (.45 + o.h / 55);
-  let tH, tV;
-  if (o.pitch < .15) { const u = clamp((o.pitch + .05) / .2, 0, 1); tH = 18 + 20 * u; tV = 8 + 11 * u; }
-  else { const u = clamp((o.pitch - .15) / 1.15, 0, 1); tH = 38 + 20 * u; tV = 19 + 15 * u; }
-  if (flare && o.h < 21) tV = 30; // held the flare too long: stall
-  const rate = o.tFly < 1.5 ? 1.8 : 1.1;
+  let tSpd = o.ang >= .46 ? 42.5 + 33 * Math.pow(clamp((o.ang - .46) / 1.09, 0, 1), 1.2) : 42.5 - (.46 - o.ang) / .28 * 20;
+  if (stalled) tSpd = 30;
+  o.spd += (tSpd - o.spd) * Math.min(1, dt * (tSpd > o.spd ? .9 : 1.4));
+  const tH = o.spd * Math.cos(o.ang), tV = o.spd * Math.sin(o.ang);
+  const rate = o.tFly < 1.5 ? 1.8 : 2.2;
   o.h += (tH - o.h) * Math.min(1, dt * rate);
   o.v += (tV - o.v) * Math.min(1, dt * rate);
   o.v += Math.abs(o.roll) * 3.2 * dt;
-  if (o.tFly > .8) o.v = Math.max(o.v, 3.5);
+  if (o.tFly > .8) o.v = Math.max(o.v, 2.5);
+  o.pitch = o.ang; // shared with multiplayer + posing
   const alt = clamp(o.pos.y / TOWER_H, 0, 1), gust = 1 + .35 * Math.sin(o.tFly * .7) + .2 * Math.sin(o.tFly * 2.3);
   const wf = (.35 + .65 * alt) * gust;
   o.pos.x += (-Math.sin(o.yaw) * o.h + S.wind.x * wf) * dt;
@@ -1005,12 +1003,6 @@ try {
   composer = new EffectComposer(renderer);
   composer.setPixelRatio(dpr); composer.setSize(innerWidth, innerHeight);
   composer.addPass(new RenderPass(scene, camera));
-  try {
-    const { GTAOPass } = await import('three/addons/postprocessing/GTAOPass.js');
-    ao = new GTAOPass(scene, camera, innerWidth, innerHeight);
-    ao.updateGtaoMaterial({ radius: 1.2, distanceExponent: 1.5, thickness: 1.5, scale: 1.2 });
-    composer.addPass(ao);
-  } catch (e) { ao = null; }
   bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .8, .55, .8);
   composer.addPass(bloom);
   try {
@@ -1104,7 +1096,7 @@ renderer.setAnimationLoop(() => {
   if (S.state === 'dead' || S.state === 'win') S.tEnd += dt;
 
   const spd = S.state === 'flying' ? Math.hypot(S.h, S.v) : 0;
-  const k = clamp((S.pitch + .05) / 1.35, 0, 1);
+  const k = clamp((S.ang - .46) / 1.09, 0, 1);
 
   // local diver
   if (S.state === 'win') {
@@ -1113,7 +1105,7 @@ renderer.setAnimationLoop(() => {
     me.yawG.position.y += (ty - me.yawG.position.y) * Math.min(1, dt * (S.tEnd < .5 ? 6 : 2.2));
   } else me.yawG.position.copy(S.pos);
   me.yawG.rotation.y = S.yaw;
-  poseDiver(me, S.state === 'ready' ? 'stand' : S.state === 'dead' ? 'limp' : S.state === 'win' ? (S.tEnd > .5 ? 'victory' : 'fly') : 'fly', { spd, k, roll: S.roll, flare: S.flare }, dt, t);
+  poseDiver(me, S.state === 'ready' ? 'stand' : S.state === 'dead' ? 'limp' : S.state === 'win' ? (S.tEnd > .5 ? 'victory' : 'fly') : 'fly', { spd, ang: S.ang, roll: S.roll, flare: S.flare }, dt, t);
   if (S.state === 'ready') me.body.position.y = Math.sin(t * 1.3) * .01;
 
   // camera
@@ -1123,8 +1115,9 @@ renderer.setAnimationLoop(() => {
     desired.copy(S.pos).addScaledVector(fwd, -5.5).add(new THREE.Vector3(0, 2.2, 0));
     look.copy(S.pos).addScaledVector(fwd, 30).add(new THREE.Vector3(0, -14, 0));
   } else if (S.state === 'flying') {
-    desired.copy(S.pos).addScaledVector(fwd, -5.2 - spd * .012).add(new THREE.Vector3(0, 1.5 + S.v * .015, 0));
-    look.copy(S.pos).addScaledVector(fwd, 10).add(new THREE.Vector3(0, -1.2 - S.v * .035, 0));
+    const vd = new THREE.Vector3(fwd.x * Math.cos(S.ang), -Math.sin(S.ang), fwd.z * Math.cos(S.ang));
+    desired.copy(S.pos).addScaledVector(vd, -5.4 - spd * .01).addScaledVector(fwd, -1.2).add(new THREE.Vector3(0, 1.1, 0));
+    look.copy(S.pos).addScaledVector(vd, 12).addScaledVector(fwd, .6);
   } else if (S.state === 'dead') {
     orbit += dt * .18;
     desired.set(corpse.x + Math.cos(orbit) * 13, Math.max(corpse.y, 0) + 6.5, corpse.z + Math.sin(orbit) * 13);
