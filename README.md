@@ -7,13 +7,17 @@ Jump off an 800 m brutalist tower with no parachute, glide through the storm, an
 | Key | Action |
 | --- | --- |
 | Space | Jump / redeploy |
-| W | Push forward (faster, steeper) |
+| W | Tap: push forward faster. Hold: tip steeper. Hold 5+ s: straight down (90°) |
 | S | Flare (bleeds speed; hold too long and you stall) |
 | A / D | Carve left / right |
 | R | Reset |
 | B | Toggle the 3 AI rivals (on title screen) |
 
 Phones get on-screen buttons.
+
+## After landing
+
+You stay in the pool and watch the others come in: **1** wave, **2** dance, **3** laugh, **4** flex, **C** watch a rival, **Enter** results. Results appear automatically once everyone has landed.
 
 ## Multiplayer rooms
 

@@ -65,7 +65,8 @@
   #warn.red{color:var(--red);text-shadow:0 0 14px rgba(255,59,47,.6)}
   #warn.blink{animation:blink .32s steps(2) infinite}
   @keyframes blink{50%{opacity:.12}}
-  #feed{position:fixed;right:12px;bottom:16px;text-align:right;font-size:11px;letter-spacing:.08em;line-height:1.9;pointer-events:none}
+  .kb{color:#fff;background:#24304d;border-radius:3px;padding:2px 7px;margin-right:6px}
+#feed{position:fixed;right:12px;bottom:16px;text-align:right;font-size:11px;letter-spacing:.08em;line-height:1.9;pointer-events:none}
   #feed div{background:var(--glass);border-left:2px solid var(--amber);padding:1px 10px;margin-top:3px;transition:opacity .6s}
   #feed .w{border-color:var(--cyan)} #feed .d{border-color:var(--red)}
   #screen .riv{font-size:12px;margin:-8px 0 20px;min-width:260px}
@@ -145,6 +146,8 @@
 <div id="tape" class="panel"><div class="ticks"></div><div class="caret"></div><div id="tgt"></div><div id="tgtlbl">TGT</div></div>
 <div id="warn"></div>
 <div id="feed"></div>
+<div id="emotebar" class="panel" style="display:none;position:fixed;left:50%;bottom:16px;transform:translateX(-50%);gap:16px;padding:9px 16px;font:700 12px Barlow,sans-serif;letter-spacing:.12em;color:#c9d3e6;white-space:nowrap">
+<span><b class="kb">1</b>WAVE</span><span><b class="kb">2</b>DANCE</span><span><b class="kb">3</b>LAUGH</span><span><b class="kb">4</b>FLEX</span><span><b class="kb">C</b>WATCH OTHERS</span><span><b class="kb">ENTER</b>RESULTS</span></div>
 <div id="screen"></div>
 <div id="touch">
   <button id="tL" data-k="KeyA">&#9664;</button>
@@ -699,16 +702,18 @@ function bendBone(bn, axis, ang) {
 function poseRig(d, mode, P, dt, t) {
   const R = d.rig;
   if (mode === 'stand') {
-    if (R.mode !== 'stand' && R.idle) R.idle.reset().fadeIn(.25).play();
+    d.body.rotation.y = 0; if (R.mode !== 'stand' && R.idle) R.idle.reset().fadeIn(.25).play();
     R.mode = 'stand'; R.mixer.update(dt); return;
   }
   if (R.mode === 'stand' && R.idle) R.idle.stop();
+if (!mode.startsWith('emote:')) d.body.rotation.y = 0;
   R.mode = mode;
   const k = clamp((P.ang - .46) / 1.09, 0, 1), flare = P.flare || 0, roll = P.roll || 0;
   const turb = mode === 'fly' ? clamp((P.spd || 0) / 70, 0, 1) : 0;
   const n = (a, b) => Math.sin(t * a + d.seed * b) * Math.sin(t * a * .37 + b);
   let arm, leg, knee, head, elbow;
   if (mode === 'fly') { arm = .12 + 1.05 * k - flare * .3; leg = .32 - .22 * k; knee = -(.55 - .35 * k); head = .65; elbow = .15 + .2 * flare; }
+  else if (mode.startsWith('emote:')) return poseEmote(d, mode.slice(6), dt, t);
   else if (mode === 'victory') { arm = -1.25 + Math.sin(t * 6 + d.seed) * .08; leg = .06; knee = -.05; head = .15; elbow = .3; }
   else { arm = .55; leg = .28; knee = -.25; head = -.3; elbow = .5; }
   const c = R.cur, r = Math.min(1, dt * 6);
@@ -724,6 +729,41 @@ function poseRig(d, mode, P, dt, t) {
   }
   bendBone(B.Head, AX.x, c.head);
   bendBone(B.Spine1, AX.x, mode === 'fly' ? -.12 : 0);
+}
+
+// emotes while standing in the pool: per-arm targets, smoothed
+function poseEmote(d, em, dt, t) {
+  const R = d.rig, B = R.bones, e = R.em || (R.em = { L: 1.2, R: 1.2, eL: .2, eR: .2, sp: 0, hd: 0, yaw: 0 });
+  let L = 1.2, Rr = 1.2, eL = .3, eR = .3, sp = 0, hd = 0, yaw = 0;
+  const w = Math.sin(t * 9 + d.seed);
+  if (em === 'cheer') { L = -1.25 + Math.sin(t * 6) * .12; Rr = -1.25 + Math.sin(t * 6 + 1) * .12; eL = eR = .25; hd = .15; }
+  else if (em === 'wave') { L = 1.25; Rr = -1.35; eR = .6 + w * .5; hd = .1; }
+  else if (em === 'dance') { const a = Math.sin(t * 7); L = a * 1.2; Rr = -a * 1.2; eL = eR = .9; sp = Math.sin(t * 14) * .08; yaw = Math.sin(t * 3.5) * .6; }
+  else if (em === 'laugh') { L = 1.05; Rr = 1.05; eL = eR = 1.5; sp = .35 + Math.abs(Math.sin(t * 13)) * .2; hd = .3 + Math.sin(t * 13) * .1; }
+  else if (em === 'flex') { L = 0; Rr = 0; eL = eR = 1.7 + Math.sin(t * 4) * .1; sp = -.08; hd = .1; }
+  const r = Math.min(1, dt * 8);
+  e.L += (L - e.L) * r; e.R += (Rr - e.R) * r; e.eL += (eL - e.eL) * r; e.eR += (eR - e.eR) * r; e.sp += (sp - e.sp) * r; e.hd += (hd - e.hd) * r; e.yaw += (yaw - e.yaw) * r;
+  for (const [side, arm, el] of [['Left', e.L, e.eL], ['Right', e.R, e.eR]]) {
+    const a = B[side + 'Arm'], s = a ? a.side : 1;
+    bendBone(a, AX.z, -s * arm); bendBone(B[side + 'ForeArm'], AX.z, -s * el);
+    const l = B[side + 'UpLeg']; bendBone(l, AX.z, (l ? l.side : 1) * .06); bendBone(B[side + 'Leg'], AX.x, 0);
+  }
+  bendBone(B.Head, AX.x, e.hd); bendBone(B.Spine1, AX.x, e.sp);
+  d.body.rotation.y = e.yaw;
+}
+// floating speech bubble ("HAHA!") above a diver
+function bubble(d, text, t) {
+  if (!d.bub) {
+    if (!text) return;
+    const c = document.createElement('canvas'); c.width = 256; c.height = 96; const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.beginPath(); g.roundRect(6, 6, 244, 64, 18); g.fill(); g.beginPath(); g.moveTo(110, 68); g.lineTo(128, 92); g.lineTo(146, 68); g.fill();
+    g.fillStyle = '#e8222e'; g.font = 'italic 800 44px "Barlow Condensed", Impact, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('HAHA!', 128, 40);
+    const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+    d.bub = new THREE.Sprite(new THREE.SpriteMaterial({ map: tx, depthTest: false, transparent: true }));
+    d.bub.scale.set(1.6, .6, 1); d.bub.renderOrder = 10; scene.add(d.bub);
+  }
+  d.bub.visible = !!text;
+  if (text) { d.yawG.getWorldPosition(d.bub.position); d.bub.position.y += 1.5 + Math.sin(t * 8) * .06; }
 }
 
 function makeDiver(suit = 0x16191d, accent = 0xffb020) {
@@ -783,7 +823,7 @@ function poseDiver(d, mode, P, dt, t) {
   let pitch, sA, sL, arA, arL, knee, elbow, headX;
   if (mode === 'stand') { pitch = 0; sA = .1; sL = .05; arA = 0; arL = 0; knee = -.05; elbow = -.2; headX = .35; }
   else if (mode === 'fly') { pitch = -Math.PI / 2 - (P.ang - .46) * 1.4 + flare * .35; sA = 1 - k * .78 + flare * .12; sL = 1 - k * .65; arA = .55 - k * .3; arL = .7 - k * .45; knee = -(.2 + .45 * (1 - k)); elbow = -.2 - flare * .5; headX = -.55; }
-  else if (mode === 'victory') { pitch = 0; sA = 1.55 + Math.sin(t * 6 + d.seed) * .08; sL = .12; arA = .15; arL = 0; knee = -.05; elbow = -.25; headX = -.25; }
+  else if (mode === 'victory' || mode.startsWith('emote:')) { pitch = 0; sA = 1.55 + Math.sin(t * 6 + d.seed) * .08; sL = .12; arA = .15; arL = 0; knee = -.05; elbow = -.25; headX = -.25; }
   else { pitch = -Math.PI / 2; sA = .5; sL = .3; arA = -.15; arL = 0; knee = -.1; elbow = -.5; headX = .2; }
   const turb = mode === 'fly' ? clamp((P.spd || 0) / 70, 0, 1) : 0;
   const n = (a, b) => Math.sin(t * a + d.seed * b) * Math.sin(t * a * .37 + b);
@@ -921,12 +961,13 @@ function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = 
 function reset(seed, slot) {
   if (S.locked && seed == null) return;
   const rnd = seed != null ? mulberry32(seed) : Math.random;
-  S.lastResult = null; S.botSig = '';
+  S.lastResult = null; S.botSig = ''; S.shown = false; S.doneT = 0; S.spec = -1; S.emote = ''; S.wHold = 0;
+  $('emotebar').style.display = 'none';
   S.state = 'ready'; S.h = 0; S.v = 0; S.spd = 12; S.ang = .46; S.pitch = .46; S.roll = 0; S.tFly = 0; S.tEnd = 0; S.shake = 0; S.result = null; S.flare = 0;
   const sx = slot != null ? ((slot % 8) - 3.5) * 3.4 : (Math.random() - .5) * 18, sz = slot != null ? Math.floor(slot / 8) * 2.6 : 0;
   S.pos.set(sx, PLAT_TOP + .95, -PLAT / 2 + 1 + sz);
   S.yaw = (rnd() - .5) * 1.2;
-  const wa = rnd() * TAU, ws = 2 + rnd() * 5.5; S.wind.set(Math.cos(wa) * ws, Math.sin(wa) * ws);
+  const wa = rnd() * TAU, ws = 3.5 + rnd() * 5.5; S.wind.set(Math.cos(wa) * ws, Math.sin(wa) * ws);
   me.yawG.visible = true; crater.visible = false; ripple.material.opacity = 0;
   me.mats.forEach(m => { m.transparent = false; m.opacity = 1; });
   $('flash').style.transition = 'none'; $('flash').style.opacity = 0;
@@ -1012,15 +1053,19 @@ function finish(kind, info) {
   requestAnimationFrame(() => { fl.style.transition = 'opacity 1.2s ease-out'; fl.style.opacity = 0; });
   $('warn').style.display = 'none';
   try { if (window.towerDive && typeof window.towerDive.onFinish === 'function') window.towerDive.onFinish({ win: kind === 'win', dist: info.dist, kmh: info.kmh }); } catch (e) {}
-  setTimeout(() => showResult(kind, info), 650);
+  S.lastResult = [kind, info]; S.spec = -1; S.emote = kind === 'win' ? 'cheer' : ''; S.emoteT = 0;
+  if (kind === 'win') feed((info.flop ? 'BELLY FLOP! ' : 'SPLASH! ') + 'You hit the pool · ' + info.dist.toFixed(1) + ' m', 'w');
+  else for (const b of bots) if (b.state === 'win') { b.emote = 'laugh'; b.emoteT = 4; }
+  $('emotebar').style.display = 'flex'; $('bars').style.display = 'none'; $('tape').style.display = 'none';
 }
+function openResults() { if (!S.lastResult || S.shown) return; S.shown = true; $('emotebar').style.display = 'none'; showResult(...S.lastResult); }
 function showResult(kind, info) {
   if (S.state === 'ready') return;
   S.lastResult = [kind, info];
   const sc = $('screen');
   const row = (k, v) => `<span class="k">${k}</span><span class="v">${v}</span>`;
   const grades = ['S', 'A', 'B', 'C', 'D'];
-  const rating = grades[Math.min(4, (info.dist < 2 ? 0 : info.dist < 4 ? 1 : info.dist < 6.5 ? 2 : 3) + (info.soft ? 0 : 1))];
+  const rating = grades[Math.min(4, (info.dist < 2 ? 0 : info.dist < 4 ? 1 : info.dist < 6.5 ? 2 : 3) + (info.soft ? 0 : 1) + (info.flop ? 1 : 0))];
   if (kind === 'win') {
     sc.className = 'win';
     sc.innerHTML = `<div class="tag">TARGET // POOL</div><h1>Impact<br>Confirmed</h1>
@@ -1037,13 +1082,14 @@ function showResult(kind, info) {
 }
 
 // ---------- input ----------
+const EMOTE_KEYS = { Digit1: 'wave', Digit2: 'dance', Digit3: 'laugh', Digit4: 'flex' };
 const keys = Object.create(null);
 const key = (...c) => c.some(k => keys[k]) ? 1 : 0;
 function action() {
   audioInit(); if (AC && AC.state === 'suspended') AC.resume();
   if (S.locked) return;
   if (S.state === 'ready') startLights();
-  else if ((S.state === 'dead' || S.state === 'win') && S.tEnd > .9) reset();
+  else if ((S.state === 'dead' || S.state === 'win') && S.tEnd > .9 && S.shown) reset();
 }
 addEventListener('keydown', e => {
   const tg = e.target && e.target.tagName;
@@ -1053,6 +1099,9 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Space') action();
   if (e.code === 'KeyR' && !S.locked) reset();
+  if (S.state === 'win' && !S.shown && EMOTE_KEYS[e.code]) { S.emote = EMOTE_KEYS[e.code]; S.emoteT = 4; }
+  if ((S.state === 'win' || S.state === 'dead') && !S.shown && e.code === 'KeyC') { S.spec = S.spec + 1 >= bots.length ? -1 : S.spec + 1; }
+  if ((S.state === 'win' || S.state === 'dead') && !S.shown && (e.code === 'Enter' || e.code === 'NumpadEnter')) openResults();
   if (e.code === 'KeyB' && S.state === 'ready' && !S.locked) { botsOn = !botsOn; botsReset(); showTitle(); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
@@ -1184,13 +1233,20 @@ function updateBots(dt, t) {
       const r = impact(b);
       if (r) {
         b.state = r.kind; b.res = r.info;
-        feed(b.name + ' · ' + (r.kind === 'win' ? 'IMPACT CONFIRMED · ' + r.info.dist.toFixed(1) + ' M' : r.info.short), r.kind === 'win' ? 'w' : 'd');
+        feed(b.name + ' · ' + (r.kind === 'win' ? (r.info.flop ? 'BELLY FLOP · ' : 'SPLASH · ') + r.info.dist.toFixed(1) + ' M' : r.info.short), r.kind === 'win' ? 'w' : 'd');
+        if (r.kind === 'win') { b.emote = 'cheer'; b.emoteT = 2.5; }
+        else { // everyone already in the pool laughs at the miss
+          for (const o of bots) if (o !== b && o.state === 'win') { o.emote = 'laugh'; o.emoteT = 4; }
+          if (S.state === 'win') feed('Press 3 to laugh at ' + b.name, '');
+        }
       }
     }
     if (b.state === 'win') { b.sink = (b.sink || 0) + dt; const ty = b.sink < .5 ? WATER_Y - 2 : WATER_Y - .25; const gy = b.d.yawG.position.y; b.d.yawG.position.set(b.pos.x, gy + (ty - gy) * Math.min(1, dt * 3), b.pos.z); }
     else b.d.yawG.position.copy(b.pos);
     b.d.yawG.rotation.y = b.yaw;
-    const mode = b.state === 'ready' ? 'stand' : b.state === 'dead' ? 'limp' : b.state === 'win' ? (b.sink > .5 ? 'victory' : 'fly') : 'fly';
+    if (b.state === 'win') { b.emoteT = (b.emoteT || 0) - dt; if (b.emoteT <= 0) { b.emote = ['cheer', 'wave', 'dance', 'flex'][(Math.random() * 4) | 0]; b.emoteT = 3 + Math.random() * 3; } }
+    const mode = b.state === 'ready' ? 'stand' : b.state === 'dead' ? 'limp' : b.state === 'win' ? (b.sink > .5 ? 'emote:' + (b.emote || 'cheer') : 'fly') : 'fly';
+    bubble(b.d, b.state === 'win' && b.emote === 'laugh' ? 'HAHA!' : '', t);
     poseDiver(b.d, mode, { spd: Math.hypot(b.h, b.v), ang: b.ang, roll: b.roll, flare: b.flare }, dt, t);
     b.tag.position.set(b.pos.x, b.pos.y + 1.5, b.pos.z);
     b.tag.visible = b.state !== 'ready';
@@ -1228,11 +1284,11 @@ function fly(o, dive, flare, steer, dt) {
   // o.ang = flight-path angle below horizontal: 0.18 flare, 0.46 glide (2:1), up to ~90 deg straight down while W is held
   o.flare += ((flare ? 1 : 0) - o.flare) * Math.min(1, dt * 5);
   const stalled = flare && o.spd < 25;
-  const tA = stalled ? 1.0 : flare ? .18 : .46 + clamp(dive, 0, 1) * (Math.PI / 2 - .48);
+  const dv = clamp(dive, 0, 1), tA = stalled ? 1.0 : flare ? .18 : .46 + Math.pow(dv, 2.2) * (Math.PI / 2 - .48);
   o.ang += (tA - o.ang) * Math.min(1, dt * (dive ? 1.4 : 1.9));
   o.roll += (steer * .75 - o.roll) * Math.min(1, dt * 2.8);
   o.yaw -= o.roll * dt * (.45 + o.h / 55);
-  let tSpd = o.ang >= .46 ? 42.5 + 33 * Math.pow(clamp((o.ang - .46) / 1.09, 0, 1), 1.2) : 42.5 - (.46 - o.ang) / .28 * 20;
+  let tSpd = o.ang >= .46 ? 42.5 + 16 * Math.min(1, dv * 3) + 30 * Math.pow(clamp((o.ang - .46) / 1.09, 0, 1), 1.2) : 42.5 - (.46 - o.ang) / .28 * 20;
   if (stalled) tSpd = 30;
   o.spd += (tSpd - o.spd) * Math.min(1, dt * (tSpd > o.spd ? .9 : 1.4));
   const tH = o.spd * Math.cos(o.ang), tV = o.spd * Math.sin(o.ang);
@@ -1242,7 +1298,8 @@ function fly(o, dive, flare, steer, dt) {
   o.v += Math.abs(o.roll) * 3.2 * dt;
   if (o.tFly > .8) o.v = Math.max(o.v, 2.5);
   o.pitch = o.ang; // shared with multiplayer + posing
-  const alt = clamp(o.pos.y / TOWER_H, 0, 1), gust = 1 + .35 * Math.sin(o.tFly * .7) + .2 * Math.sin(o.tFly * 2.3);
+  const alt = clamp(o.pos.y / TOWER_H, 0, 1), gust = 1 + .6 * Math.sin(o.tFly * .7 + (o.seed || 0)) + .35 * Math.sin(o.tFly * 2.3);
+o.yaw += (Math.sin(o.tFly * 1.9 + (o.seed || 1) * 3) * .5 + Math.sin(o.tFly * 4.7) * .3) * dt * .35;  // air turbulence
   const wf = (.35 + .65 * alt) * gust;
   o.pos.x += (-Math.sin(o.yaw) * o.h + S.wind.x * wf) * dt;
   o.pos.z += (-Math.cos(o.yaw) * o.h + S.wind.y * wf) * dt;
@@ -1266,12 +1323,14 @@ if (standH && o.pos.y <= standH + .5) { o.pos.y = standH + .5; return { kind: 'd
 if (o.pos.y > floor) return null;
   o.pos.y = floor;
   const dist = Math.hypot(dx, dz), kmh = o.v * 3.6;
-  if (inPool) return { kind: 'win', info: { dist, kmh, soft: kmh <= SAFE_KMH, short: 'POOL · ' + dist.toFixed(1) + ' M' } };
+  if (inPool) return { kind: 'win', info: { dist, kmh, soft: kmh <= SAFE_KMH, flop: kmh > 110, short: (kmh > 110 ? 'BELLY FLOP · ' : 'POOL · ') + dist.toFixed(1) + ' M' } };
   const miss = Math.round(Math.max(0, dist - Math.min(POOL_W, POOL_L) / 2));
   return { kind: 'dead', info: { code: 'NO WATER // GROUND CONTACT', title: 'Terminal<br>Impact', sub: `Missed the pool by ${miss} m.`, short: 'MISSED BY ' + miss + ' M', dist, kmh: Math.hypot(o.h, o.v) * 3.6, floor: 0, inPool: false } };
 }
 function step(dt) {
-  const dive = key('KeyW', 'ArrowUp'), flare = key('KeyS', 'ArrowDown');
+  const flare = key('KeyS', 'ArrowDown');
+if (key('KeyW', 'ArrowUp')) S.wHold = Math.min(6, (S.wHold || 0) + dt); else S.wHold = Math.max(0, (S.wHold || 0) - dt * 4);
+const dive = clamp(S.wHold / 5.2, 0, 1);  // tap = push forward, hold 5+ s = straight down
   const steer = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft');
   fly(S, dive, flare, steer, dt);
   const r = impact(S);
@@ -1498,7 +1557,8 @@ renderer.setAnimationLoop(() => {
     me.yawG.position.y += (ty - me.yawG.position.y) * Math.min(1, dt * (S.tEnd < .5 ? 6 : 2.2));
   } else me.yawG.position.copy(S.pos);
   me.yawG.rotation.y = S.yaw;
-  poseDiver(me, S.state === 'ready' ? 'stand' : S.state === 'dead' ? 'limp' : S.state === 'win' ? (S.tEnd > .5 ? 'victory' : 'fly') : 'fly', { spd, ang: S.ang, roll: S.roll, flare: S.flare }, dt, t);
+  poseDiver(me, S.state === 'ready' ? 'stand' : S.state === 'dead' ? 'limp' : S.state === 'win' ? (S.tEnd > .5 ? 'emote:' + (S.emote || 'cheer') : 'fly') : 'fly', { spd, ang: S.ang, roll: S.roll, flare: S.flare }, dt, t);
+  bubble(me, S.state === 'win' && S.emote === 'laugh' ? 'HAHA!' : '', t);
   if (S.state === 'ready') me.body.position.y = Math.sin(t * 1.3) * .01;
 
   // camera
@@ -1517,8 +1577,12 @@ renderer.setAnimationLoop(() => {
     look.copy(corpse);
   } else {
     orbit += dt * .25;
-    desired.set(S.pos.x + Math.cos(orbit) * 8, WATER_Y + 3.2, S.pos.z + Math.sin(orbit) * 8);
-    look.set(S.pos.x, WATER_Y + .6, S.pos.z);
+    desired.set(S.pos.x + Math.cos(orbit) * 7, WATER_Y + 2.6, S.pos.z + Math.sin(orbit) * 7);
+    look.set(S.pos.x, WATER_Y + .9, S.pos.z);
+  }
+  if ((S.state === 'win' || S.state === 'dead') && S.spec >= 0 && bots[S.spec]) {  // spectate a rival
+    const b = bots[S.spec], bf = new THREE.Vector3(-Math.sin(b.yaw), 0, -Math.cos(b.yaw));
+    desired.copy(b.pos).addScaledVector(bf, -7).add(new THREE.Vector3(0, 3, 0)); look.copy(b.pos);
   }
   const lerpK = 1 - Math.exp(-dt * (S.state === 'flying' ? 5 : 2.2));
   camera.position.lerp(desired, lerpK); camLook.lerp(look, lerpK);
@@ -1563,7 +1627,12 @@ renderer.setAnimationLoop(() => {
 
   updateRemotes(dt, t);
   updateBots(dt, t);
-  if (S.lastResult && (S.state === 'dead' || S.state === 'win') && botsOn) { const sig = bots.map(b => b.state).join(); if (sig !== S.botSig) { S.botSig = sig; showResult(...S.lastResult); } }
+  if (S.lastResult && (S.state === 'dead' || S.state === 'win')) {
+    const allDone = !botsOn || bots.every(b => b.state === 'win' || b.state === 'dead');
+    if (allDone && !S.shown) { S.doneT = (S.doneT || 0) + dt; if (S.doneT > 3.5) openResults(); }
+    if (S.shown) { const sig = bots.map(b => b.state).join(); if (sig !== S.botSig) { S.botSig = sig; showResult(...S.lastResult); } }
+    S.emoteT = Math.max(0, (S.emoteT || 0) - dt); if (S.emote && S.emote !== 'cheer' && S.emoteT <= 0) S.emote = 'cheer';
+  }
   if (S.state === 'flying') hud();
   standT -= dt; if (standT <= 0) { standT = .25; drawStandings(); }
   crowdUniforms.uTime.value = t;
