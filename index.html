@@ -472,6 +472,74 @@ for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
 
 // ---------- diver ----------
 const _m4 = new THREE.Matrix4(), _v = new THREE.Vector3();
+// ---------- rigged soldier model (Mixamo rig, from the three.js examples) replaces the box diver once loaded ----------
+const DIVERS = [];
+let soldier = null, cloneSkinned = null;
+const RIG_BONES = ['LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'Head', 'Spine1'];
+const AX = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
+function attachSoldier(d) {
+  const m = cloneSkinned(soldier.scene);
+  m.position.y = -1.0;
+  const tint = d.accent !== 0xffb020 ? new THREE.Color(d.accent) : null;
+  m.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = true; o.frustumCulled = false;
+      if (tint) { o.material = o.material.clone(); o.material.color.lerp(tint, .35); }
+    }
+  });
+  for (const c of d.body.children) if (c !== d.strobe) c.visible = false;
+  d.body.add(m);
+  // bind-pose data: each bone's rest rotation and its parent's orientation in model space
+  m.updateMatrixWorld(true);
+  const mInv = m.getWorldQuaternion(new THREE.Quaternion()).invert(), mInvM = new THREE.Matrix4().copy(m.matrixWorld).invert();
+  const bones = {};
+  for (const n of RIG_BONES) {
+    const b = m.getObjectByName('mixamorig' + n); if (!b) continue;
+    const pq = mInv.clone().multiply(b.parent.getWorldQuaternion(new THREE.Quaternion()));
+    const pos = new THREE.Vector3().setFromMatrixPosition(b.matrixWorld).applyMatrix4(mInvM);
+    bones[n] = { b, rest: b.quaternion.clone(), pq, pqi: pq.clone().invert(), side: Math.sign(pos.x) || 1 };
+  }
+  const mixer = new THREE.AnimationMixer(m);
+  const idleClip = soldier.animations.find(a => a.name === 'Idle');
+  d.rig = { m, bones, mixer, idle: idleClip ? mixer.clipAction(idleClip) : null, mode: '', cur: { arm: 0, leg: 0, knee: 0, head: 0, elbow: 0 } };
+}
+function bendBone(bn, axis, ang) {
+  if (!bn) return;
+  _qa.setFromAxisAngle(axis, ang);
+  _qb.copy(bn.pqi).multiply(_qa).multiply(bn.pq);   // model-space rotation expressed in the parent's frame
+  bn.b.quaternion.copy(_qb).multiply(bn.rest);
+}
+function poseRig(d, mode, P, dt, t) {
+  const R = d.rig;
+  if (mode === 'stand') {
+    if (R.mode !== 'stand' && R.idle) R.idle.reset().fadeIn(.25).play();
+    R.mode = 'stand'; R.mixer.update(dt); return;
+  }
+  if (R.mode === 'stand' && R.idle) R.idle.stop();
+  R.mode = mode;
+  const k = clamp((P.ang - .46) / 1.09, 0, 1), flare = P.flare || 0, roll = P.roll || 0;
+  const turb = mode === 'fly' ? clamp((P.spd || 0) / 70, 0, 1) : 0;
+  const n = (a, b) => Math.sin(t * a + d.seed * b) * Math.sin(t * a * .37 + b);
+  let arm, leg, knee, head, elbow;
+  if (mode === 'fly') { arm = .12 + 1.05 * k - flare * .3; leg = .32 - .22 * k; knee = -(.55 - .35 * k); head = .65; elbow = .15 + .2 * flare; }
+  else if (mode === 'victory') { arm = -1.25 + Math.sin(t * 6 + d.seed) * .08; leg = .06; knee = -.05; head = .15; elbow = .3; }
+  else { arm = .55; leg = .28; knee = -.25; head = -.3; elbow = .5; }
+  const c = R.cur, r = Math.min(1, dt * 6);
+  c.arm += (arm - c.arm) * r; c.leg += (leg - c.leg) * r; c.knee += (knee - c.knee) * r; c.head += (head - c.head) * r; c.elbow += (elbow - c.elbow) * r;
+  const B = R.bones, asym = mode === 'fly' ? roll * .35 : 0;
+  for (const side of ['Left', 'Right']) {
+    const a = B[side + 'Arm'], s = a ? a.side : 1, extra = (s > 0 ? asym : -asym);
+    bendBone(a, AX.z, -s * (c.arm + extra + turb * .08 * n(11 + s, 2)));
+    bendBone(B[side + 'ForeArm'], AX.z, -s * c.elbow);
+    const l = B[side + 'UpLeg'], ls = l ? l.side : 1;
+    bendBone(l, AX.z, ls * (c.leg + turb * .05 * n(7 + ls, 6)));
+    bendBone(B[side + 'Leg'], AX.x, c.knee + turb * .08 * n(12 + ls, 9));
+  }
+  bendBone(B.Head, AX.x, c.head);
+  bendBone(B.Spine1, AX.x, mode === 'fly' ? -.12 : 0);
+}
+
 function makeDiver(suit = 0x16191d, accent = 0xffb020) {
   const mSuit = new THREE.MeshStandardMaterial({ color: suit, roughness: .72, metalness: .12 });
   const mGear = new THREE.MeshStandardMaterial({ color: 0x2b2f35, roughness: .45, metalness: .5 });
@@ -505,7 +573,9 @@ function makeDiver(suit = 0x16191d, accent = 0xffb020) {
   for (const l of [legL, legR]) { const b = box(.13, .09, .28, mGear); b.position.set(0, .02, -.06); l.tip.add(b); }
   const wingGeo = new THREE.BufferGeometry(); wingGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(27), 3));
   const wings = new THREE.Mesh(wingGeo, mWing); wings.castShadow = true; wings.frustumCulled = false; body.add(wings);
-  return { yawG, rollG, pitchG, body, head, armL, armR, legL, legR, wings, strobe, seed: Math.random() * 100, mats: [mSuit, mGear, mAcc, mVisor, mWing] };
+  const d = { yawG, rollG, pitchG, body, head, armL, armR, legL, legR, wings, strobe, accent, seed: Math.random() * 100, mats: [mSuit, mGear, mAcc, mVisor, mWing], rig: null };
+  DIVERS.push(d); if (soldier) attachSoldier(d);
+  return d;
 }
 const FIX = { sL: new THREE.Vector3(-.24, .62, 0), sR: new THREE.Vector3(.24, .62, 0), hL: new THREE.Vector3(-.15, -.1, 0), hR: new THREE.Vector3(.15, -.1, 0), cr: new THREE.Vector3(0, -.22, 0) };
 function updateWings(d) {
@@ -545,7 +615,7 @@ function poseDiver(d, mode, P, dt, t) {
   set(d.legL.joint.rotation, 'x', knee + turb * .1 * n(13, 8)); set(d.legR.joint.rotation, 'x', knee + turb * .1 * n(12, 9));
   set(d.head.rotation, 'x', headX);
   d.strobe.visible = ((t + d.seed) % 1.3) < .07;
-  updateWings(d);
+  if (d.rig) poseRig(d, mode, P, dt, t); else updateWings(d);
 }
 
 const me = makeDiver();
@@ -994,6 +1064,52 @@ function hud() {
   else w.style.display = 'none';
 }
 
+// ---------- real assets: Poly Haven HDRI + PBR textures (CC0), rigged soldier (three.js examples) ----------
+const PH = 'https://dl.polyhaven.org/file/ph-assets/';
+const texLoader = new THREE.TextureLoader(); texLoader.setCrossOrigin('anonymous');
+function pbr(id, rx, ry, mat, o = {}) {
+  const base = `${PH}Textures/jpg/1k/${id}/${id}_`;
+  const load = (suf, srgb) => new Promise(res => texLoader.load(base + suf + '_1k.jpg', tx => {
+    tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.repeat.set(rx, ry); tx.anisotropy = maxAniso;
+    if (srgb) tx.colorSpace = THREE.SRGBColorSpace; res(tx);
+  }, undefined, () => res(null)));
+  Promise.all([load('diff', true), load('nor_gl'), load('rough')]).then(([dm, nm, rm]) => {
+    if (dm) mat.map = dm;
+    if (nm) { mat.normalMap = nm; mat.normalScale.set(o.ns || 1, o.ns || 1); }
+    if (rm) { mat.roughnessMap = rm; mat.roughness = o.rough ?? 1; }
+    if (o.color != null) mat.color.set(o.color);
+    if (o.metal != null) mat.metalness = o.metal;
+    mat.needsUpdate = true;
+  });
+}
+pbr('concrete_wall_008', 2, TOWER_H / 13, concrete, { color: 0xa8a8a8, ns: 1.2 });
+pbr('concrete_wall_006', 1, TOWER_H / 10, ribMat, { color: 0x8a8a8a });
+pbr('asphalt_02', 1600, 1600, ground.material, { color: 0x7a7a7a, rough: .55, ns: .8 });
+pbr('concrete_tiles_02', 30, Math.round((POOL_DIST + 90) / 4), plaza.material, { color: 0xbdbdbd });
+pbr('rusty_metal_02', 6, 6, steel, { color: 0xffffff, metal: .75 });
+pbr('large_grey_tiles', 4, 8, deckMat, { color: 0xffffff, rough: .7 });
+(async () => {
+  try {
+    const { RGBELoader } = await import('three/addons/loaders/RGBELoader.js');
+    const hdr = await new RGBELoader().loadAsync(PH + 'HDRIs/hdr/2k/industrial_sunset_02_puresky_2k.hdr');
+    hdr.mapping = THREE.EquirectangularReflectionMapping;
+    const pm = new THREE.PMREMGenerator(renderer);
+    scene.environment = pm.fromEquirectangular(hdr).texture; pm.dispose();
+    scene.background = hdr; scene.backgroundIntensity = .85;
+    sky.visible = false; scene.userData.hdr = true;
+    scene.fog.color.set(0x7a6e62); scene.fog.density = .0007;
+    for (const cl of scene.userData.clouds) cl.material.opacity *= .45;
+  } catch (e) { console.warn('HDRI unavailable, keeping procedural sky', e); }
+})();
+(async () => {
+  try {
+    const [{ GLTFLoader }, SU] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/utils/SkeletonUtils.js')]);
+    soldier = await new GLTFLoader().loadAsync('https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/Soldier.glb');
+    cloneSkinned = SU.clone;
+    for (const d of DIVERS) if (!d.rig) attachSoldier(d);
+  } catch (e) { console.warn('Character model unavailable, keeping built-in diver', e); soldier = null; }
+})();
+
 // ---------- post-processing (falls back to plain rendering if the addons fail to load) ----------
 try {
   const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { SMAAPass }] = await Promise.all([
@@ -1078,6 +1194,7 @@ function updateStorm(dt) {
   const f = bolt > 0 ? bolt * (.6 + .4 * Math.sin(bolt * 40)) : 0;
   bolt = Math.max(0, bolt - dt * 2.4);
   sky.material.uniforms.flash.value = f;
+  if (scene.userData.hdr) scene.backgroundIntensity = .85 + f * 1.6;
   hemi.intensity = .38 + f * 2.4;
   boltLine.visible = f > .15; boltLine.material.opacity = Math.min(1, f * 1.4);
 }
