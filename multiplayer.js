@@ -200,6 +200,12 @@
     if (location.protocol === 'file:') return; // opened as a plain file: no server, stay solo
     name = getName();
     build(); render(); connect();
+    // only show the panel on the title and result screens, never mid-flight
+    setInterval(() => {
+      let st = ''; try { st = td().getState().state; } catch (e) {}
+      const hide = st === 'flying' || (countEl && countEl.style.display === 'flex');
+      panel.style.display = hide ? 'none' : '';
+    }, 200);
     setInterval(() => {
       if (!open() || !td() || typeof td().getState !== 'function') return;
       let s; try { s = td().getState(); } catch (e) { return; }

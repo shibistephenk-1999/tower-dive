@@ -36,6 +36,12 @@
   #warn.red{color:var(--red);text-shadow:0 0 14px rgba(255,59,47,.6)}
   #warn.blink{animation:blink .32s steps(2) infinite}
   @keyframes blink{50%{opacity:.12}}
+  #feed{position:fixed;left:12px;bottom:16px;font-size:11px;letter-spacing:.08em;line-height:1.9;pointer-events:none}
+  #feed div{background:var(--glass);border-left:2px solid var(--amber);padding:1px 10px;margin-top:3px;transition:opacity .6s}
+  #feed .w{border-color:var(--cyan)} #feed .d{border-color:var(--red)}
+  #screen .riv{font-size:12px;margin:-8px 0 20px;min-width:260px}
+  #screen .riv div{display:flex;justify-content:space-between;gap:20px;padding:2px 0}
+  #screen .riv .w{color:var(--cyan)} #screen .riv .d{color:var(--red)} #screen .riv .a{color:var(--dim)}
   #screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
     background:linear-gradient(180deg,rgba(5,7,9,.35),rgba(5,7,9,.82));padding:16px}
   #screen h1{font-family:Oswald,Impact,'Arial Narrow',sans-serif;font-weight:700;font-size:clamp(46px,11vw,132px);letter-spacing:.05em;margin:0;line-height:.9;text-transform:uppercase}
@@ -74,10 +80,11 @@
   <div class="row"><span class="k">G/S</span><span class="v" id="tGs">0</span></div>
   <div class="row"><span class="k">TGT</span><span class="v" id="tTgt">0</span></div>
   <div class="row"><span class="k">WIND</span><span class="v"><span id="tWind">0</span><span id="windArrow">&#8593;</span></span></div>
-  <div class="row"><span class="k">ENTRY MAX</span><span class="v" id="tMax">60 KM/H</span></div>
+  <div class="row"><span class="k">SOFT ENTRY</span><span class="v" id="tMax">&lt;60 KM/H</span></div>
 </div>
 <div id="tape" class="panel"><div class="ticks"></div><div class="caret"></div><div id="tgt"></div><div id="tgtlbl">TGT</div></div>
 <div id="warn"></div>
+<div id="feed"></div>
 <div id="screen"></div>
 <div id="touch">
   <button id="tL" data-k="KeyA">&#9664;</button>
@@ -113,7 +120,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x4a4540, 0.00105);
-const camera = new THREE.PerspectiveCamera(66, innerWidth / innerHeight, 0.3, 9000);
+const camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 0.3, 9000);
 
 const lines = $('lines'), lg = lines.getContext('2d');
 let composer = null, bloom = null, smaa = null, ao = null, lens = null, dpr = Math.min(devicePixelRatio, 2);
@@ -332,16 +339,17 @@ beaconTop.position.set(6, PLAT_TOP + 71, 8); scene.add(beaconTop);
 
 // ---------- pool / target ----------
 const poolG = new THREE.Group(); poolG.position.copy(POOL); scene.add(poolG);
-const deckMat = new THREE.MeshStandardMaterial({ color: 0x8d8f90, roughness: .55, metalness: .05 });
+const deckTex = makeTex(128, 128, (g, w, h) => { noise(g, w, h, '#b9b4a8', 14); g.strokeStyle = 'rgba(60,55,50,.35)'; g.lineWidth = 2; for (let i = 0; i <= w; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, h); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke(); } }, 6, 12);
+const deckMat = new THREE.MeshStandardMaterial({ map: deckTex, color: 0xd8d4ca, roughness: .42, metalness: .02 });
 for (const [w, d, x, z] of [
   [6, POOL_L + 12, -(POOL_W / 2 + 3), 0], [6, POOL_L + 12, POOL_W / 2 + 3, 0],
   [POOL_W, 6, 0, -(POOL_L / 2 + 3)], [POOL_W, 6, 0, POOL_L / 2 + 3]]) {
   const b = new THREE.Mesh(new THREE.BoxGeometry(w, .8, d), deckMat); b.position.set(x, .4, z); b.receiveShadow = b.castShadow = true; poolG.add(b);
 }
 const waterMat = new THREE.ShaderMaterial({
-  uniforms: { time: { value: 0 }, deep: { value: new THREE.Color(0x02364a) }, shallow: { value: new THREE.Color(0x27d4ff) }, sky: { value: new THREE.Color(0x9fb3c4) } },
+  uniforms: { time: { value: 0 }, sky: { value: new THREE.Color(0x9fb3c4) }, center: { value: new THREE.Vector2(0, -900) }, size: { value: new THREE.Vector2(16, 30) } },
   vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-  fragmentShader: `uniform float time; uniform vec3 deep; uniform vec3 shallow; uniform vec3 sky; varying vec3 vW;
+  fragmentShader: `uniform float time; uniform vec3 sky; uniform vec2 center; uniform vec2 size; varying vec3 vW;
     void main(){
       vec2 p = vW.xz * 0.55;
       float t = time;
@@ -352,8 +360,23 @@ const waterMat = new THREE.ShaderMaterial({
       float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
       vec2 q = p * 2.2 + n.xz * 3.0;
       float caus = pow(abs(sin(q.x*3.0 + t) * sin(q.y*3.3 - t*1.2) + sin((q.x-q.y)*2.1 + t*0.7)*0.5), 3.0);
-      vec3 col = mix(deep, shallow, 0.55 + 0.25*sin(p.x*0.3) ) * 1.7;
-      col += vec3(0.75, 0.95, 1.0) * caus * 0.55;
+      // pool floor seen through the water: refracted tiles, black lane lines with T ends, deeper toward the far end
+      vec2 lp = vW.xz - center;
+      vec2 rp = lp + n.xz * 0.45;
+      vec3 tile = vec3(0.62, 0.88, 0.96);
+      vec2 g = abs(fract(rp * 4.0) - 0.5);
+      tile *= 1.0 - smoothstep(0.44, 0.5, max(g.x, g.y)) * 0.22;
+      float lx = abs(mod(rp.x + size.x * 0.5, 4.0) - 2.0);
+      float endZ = size.y * 0.5 - 1.6;
+      float lane = (1.0 - smoothstep(0.13, 0.18, lx)) * (1.0 - step(endZ, abs(rp.y)));
+      float tbar = (1.0 - smoothstep(0.13, 0.18, abs(abs(rp.y) - endZ))) * (1.0 - smoothstep(0.5, 0.56, lx));
+      tile = mix(tile, vec3(0.04, 0.06, 0.12), max(lane, tbar));
+      float depth = 1.1 + 1.6 * smoothstep(size.y * 0.5, -size.y * 0.5, lp.y);
+      vec3 under = tile * exp(-vec3(0.55, 0.16, 0.09) * depth * 1.5);
+      float edge = min(size.x * 0.5 - abs(lp.x), size.y * 0.5 - abs(lp.y));
+      under *= 0.5 + 0.5 * smoothstep(0.0, 1.4, edge);
+      vec3 col = under * 1.9;
+      col += vec3(0.75, 0.95, 1.0) * caus * 0.35;
       col = mix(col, sky * 1.4, fres * 0.6);
       vec3 h = normalize(v + normalize(vec3(-0.4, 0.8, 0.3)));
       col += vec3(1.0, 0.95, 0.85) * pow(max(dot(n, h), 0.0), 120.0) * 3.0;
@@ -362,6 +385,7 @@ const waterMat = new THREE.ShaderMaterial({
       #include <colorspace_fragment>
     }`
 });
+waterMat.uniforms.center.value.set(POOL.x, POOL.z); waterMat.uniforms.size.value.set(POOL_W, POOL_L);
 const water = new THREE.Mesh(new THREE.PlaneGeometry(POOL_W, POOL_L), waterMat);
 water.rotation.x = -Math.PI / 2; water.position.y = WATER_Y; water.receiveShadow = true; poolG.add(water);
 const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
@@ -369,6 +393,53 @@ const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([
   new THREE.Vector3(POOL_W / 2, .85, POOL_L / 2), new THREE.Vector3(-POOL_W / 2, .85, POOL_L / 2)]),
   new THREE.LineBasicMaterial({ color: 0x9ff0ff, fog: false }));
 poolG.add(edge);
+{
+  // stone coping around the water
+  const stone = new THREE.MeshStandardMaterial({ color: 0xefece4, roughness: .35 });
+  for (const [w, d, x, z] of [[POOL_W + 1, .5, 0, -(POOL_L / 2 + .25)], [POOL_W + 1, .5, 0, POOL_L / 2 + .25], [.5, POOL_L, -(POOL_W / 2 + .25), 0], [.5, POOL_L, POOL_W / 2 + .25, 0]]) {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(w, .14, d), stone); c.position.set(x, .87, z); c.castShadow = c.receiveShadow = true; poolG.add(c);
+  }
+  // floating lane ropes: red near the walls, blue and white in the middle
+  const per = Math.floor(POOL_L / .45), xs = [-POOL_W / 4, 0, POOL_W / 4];
+  const floats = new THREE.InstancedMesh(new THREE.SphereGeometry(.13, 10, 8), new THREE.MeshStandardMaterial({ roughness: .4 }), per * xs.length);
+  const mt = new THREE.Matrix4(), col = new THREE.Color(); let k = 0;
+  for (const x of xs) for (let i = 0; i < per; i++) {
+    const z = -POOL_L / 2 + .3 + i * .45, nearEnd = Math.abs(z) > POOL_L / 2 - 5;
+    mt.makeScale(1, .8, 1.5).setPosition(x, WATER_Y + .05, z); floats.setMatrixAt(k, mt);
+    floats.setColorAt(k++, col.set(nearEnd ? 0xd42a20 : (i % 2 ? 0xf2f2f2 : 0x1f5fd6)));
+  }
+  poolG.add(floats); poolG.userData.floats = floats;
+  // starting blocks on the near end
+  const blockMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: .5 }), padMat = new THREE.MeshStandardMaterial({ color: 0x1c58c4, roughness: .7 });
+  for (let i = 0; i < 4; i++) {
+    const x = -POOL_W / 2 + 2 + i * 4;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(.6, .75, .7), blockMat); b.position.set(x, 1.2, POOL_L / 2 + .9); b.castShadow = true; poolG.add(b);
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(.56, .04, .66), padMat); pad.position.set(x, 1.6, POOL_L / 2 + .85); pad.rotation.x = .12; poolG.add(pad);
+  }
+  // chrome ladders
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: .15, metalness: 1 });
+  for (const [x, z] of [[-POOL_W / 2 + 1.2, -POOL_L / 2 + .1], [POOL_W / 2 - 1.2, -POOL_L / 2 + .1], [-POOL_W / 2 + 1.2, POOL_L / 2 - .1]]) {
+    for (const dx of [-.3, .3]) {
+      const rail = new THREE.Mesh(new THREE.TorusGeometry(.45, .035, 8, 16, Math.PI), chrome);
+      rail.position.set(x + dx, .9, z); rail.rotation.y = Math.PI / 2; rail.castShadow = true; poolG.add(rail);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(.035, .035, 1.6, 8), chrome); leg.position.set(x + dx, .1, z + Math.sign(-z) * .45); poolG.add(leg);
+    }
+  }
+  // sun loungers and umbrellas on the side decks
+  const frame = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: .5 }), cushion = new THREE.MeshStandardMaterial({ color: 0x1d2a38, roughness: .8 });
+  const shade = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: .7, side: THREE.DoubleSide });
+  for (const side of [-1, 1]) for (let i = 0; i < 4; i++) {
+    const g = new THREE.Group(); g.position.set(side * (POOL_W / 2 + 3.4), .8, -9 + i * 6); g.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(.7, .12, 1.4), cushion); bed.position.y = .32; bed.castShadow = true; g.add(bed);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(.7, .1, .7), cushion); back.position.set(0, .55, -.85); back.rotation.x = .9; back.castShadow = true; g.add(back);
+    for (const [lx, lz] of [[-.3, -.6], [.3, -.6], [-.3, .6], [.3, .6]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(.05, .3, .05), frame); l.position.set(lx, .13, lz); g.add(l); }
+    poolG.add(g);
+    if (i % 2 === 0) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(.04, .04, 2.6, 8), frame); pole.position.set(side * (POOL_W / 2 + 4.6), 2.1, -6 + i * 6); poolG.add(pole);
+      const top = new THREE.Mesh(new THREE.ConeGeometry(1.5, .5, 12, 1, true), shade); top.position.set(side * (POOL_W / 2 + 4.6), 3.3, -6 + i * 6); top.castShadow = true; poolG.add(top);
+    }
+  }
+}
 const ringMat = new THREE.MeshBasicMaterial({ color: 0xffa21a, transparent: true, opacity: .85, fog: false, side: THREE.DoubleSide, depthWrite: false });
 for (const [r0, r1, op] of [[27, 28.2, .85], [62, 63, .45], [110, 110.8, .25]]) {
   const m = ringMat.clone(); m.opacity = op;
@@ -455,6 +526,7 @@ function poseDiver(d, mode, P, dt, t) {
   let pitch, sA, sL, arA, arL, knee, elbow, headX;
   if (mode === 'stand') { pitch = 0; sA = .1; sL = .05; arA = 0; arL = 0; knee = -.05; elbow = -.2; headX = .35; }
   else if (mode === 'fly') { pitch = -Math.PI / 2 + .16 - k * .85 + flare * .5; sA = 1 - k * .78 + flare * .12; sL = 1 - k * .65; arA = .55 - k * .3; arL = .7 - k * .45; knee = -(.2 + .45 * (1 - k)); elbow = -.2 - flare * .5; headX = -.55; }
+  else if (mode === 'victory') { pitch = 0; sA = 1.55 + Math.sin(t * 6 + d.seed) * .08; sL = .12; arA = .15; arL = 0; knee = -.05; elbow = -.25; headX = -.25; }
   else { pitch = -Math.PI / 2; sA = .5; sL = .3; arA = -.15; arL = 0; knee = -.1; elbow = -.5; headX = .2; }
   const turb = mode === 'fly' ? clamp((P.spd || 0) / 70, 0, 1) : 0;
   const n = (a, b) => Math.sin(t * a + d.seed * b) * Math.sin(t * a * .37 + b);
@@ -592,6 +664,7 @@ function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = 
 function reset(seed, slot) {
   if (S.locked && seed == null) return;
   const rnd = seed != null ? mulberry32(seed) : Math.random;
+  S.lastResult = null; S.botSig = '';
   S.state = 'ready'; S.h = 0; S.v = 0; S.pitch = .15; S.roll = 0; S.tFly = 0; S.tEnd = 0; S.shake = 0; S.result = null; S.flare = 0;
   const sx = slot != null ? ((slot % 8) - 3.5) * 3.4 : (Math.random() - .5) * 18, sz = slot != null ? Math.floor(slot / 8) * 2.6 : 0;
   S.pos.set(sx, PLAT_TOP + .95, -PLAT / 2 + 1 + sz);
@@ -602,6 +675,7 @@ function reset(seed, slot) {
   $('flash').style.transition = 'none'; $('flash').style.opacity = 0;
   $('telemetry').style.display = $('tape').style.display = 'none';
   $('warn').style.display = 'none';
+  botsReset(seed != null ? mulberry32(seed + 7) : null);
   showTitle();
 }
 function showTitle() {
@@ -609,11 +683,13 @@ function showTitle() {
   sc.innerHTML = `<div class="tag">OBJECTIVE // POOL ${POOL_DIST} M OUT</div>
     <h1>Tower<span class="acc">/</span>Dive</h1>
     <div class="sub">${TOWER_H} m &middot; no chute &middot; one target</div>
-    <div class="keys"><b>W</b> push forward <b>S</b> flare <b>A</b><b>D</b> carve <b>R</b> reset<br>
-    Enter the water under ${SAFE_KMH} km/h vertical. Anything else is concrete.<br>Multiplayer: create or join a room in the panel, top right.</div>
+    <div class="keys"><b>SPACE</b> jump &nbsp; <b>W</b> push forward &nbsp; <b>S</b> flare / brake &nbsp; <b>A</b><b>D</b> steer<br>
+    <b>R</b> restart &nbsp; <b>B</b> AI rivals: ${botsOn ? 'ON' : 'OFF'}<br>
+    Land in the pool. Flare under ${SAFE_KMH} km/h for a clean entry and a better rating.<br>Multiplayer: create or join a room in the panel, top right.</div>
     <div class="cta">[ ${touch ? 'TAP JUMP' : 'SPACE'} ] DEPLOY</div>`;
 }
 function jump() {
+  botsLaunch(0);
   S.state = 'flying'; S.h = 12; S.v = -2; S.tFly = 0;
   $('screen').className = 'hidden';
   $('telemetry').style.display = 'block'; $('tape').style.display = 'block';
@@ -634,24 +710,26 @@ function finish(kind, info) {
   requestAnimationFrame(() => { fl.style.transition = 'opacity 1.2s ease-out'; fl.style.opacity = 0; });
   $('warn').style.display = 'none';
   try { if (window.towerDive && typeof window.towerDive.onFinish === 'function') window.towerDive.onFinish({ win: kind === 'win', dist: info.dist, kmh: info.kmh }); } catch (e) {}
-  setTimeout(() => showResult(kind, info), 1100);
+  setTimeout(() => showResult(kind, info), 650);
 }
 function showResult(kind, info) {
   if (S.state === 'ready') return;
+  S.lastResult = [kind, info];
   const sc = $('screen');
   const row = (k, v) => `<span class="k">${k}</span><span class="v">${v}</span>`;
-  const rating = info.dist < 2 ? 'S' : info.dist < 4 ? 'A' : info.dist < 6.5 ? 'B' : 'C';
+  const grades = ['S', 'A', 'B', 'C', 'D'];
+  const rating = grades[Math.min(4, (info.dist < 2 ? 0 : info.dist < 4 ? 1 : info.dist < 6.5 ? 2 : 3) + (info.soft ? 0 : 1))];
   if (kind === 'win') {
     sc.className = 'win';
     sc.innerHTML = `<div class="tag">TARGET // POOL</div><h1>Impact<br>Confirmed</h1>
-      <div class="sub">Survived. Barely.</div>
-      <div class="stats">${row('OFFSET', info.dist.toFixed(1) + ' M')}${row('ENTRY', Math.round(info.kmh) + ' KM/H')}${row('FLIGHT', S.tFly.toFixed(1) + ' S')}${row('RATING', rating)}</div>
+      <div class="sub">${info.soft ? 'Clean entry. Textbook.' : 'Hard entry. Survived anyway. Flare earlier for a better rating.'}</div>
+      <div class="stats">${row('OFFSET', info.dist.toFixed(1) + ' M')}${row('ENTRY', Math.round(info.kmh) + ' KM/H')}${row('FLIGHT', S.tFly.toFixed(1) + ' S')}${row('RATING', rating)}</div>${rivalsHtml()}
       <div class="cta">[ ${touch ? 'TAP' : 'R'} ] REDEPLOY</div>`;
   } else {
     sc.className = 'dead';
     sc.innerHTML = `<div class="tag">${info.code}</div><h1>${info.title}</h1>
       <div class="sub">${info.sub}</div>
-      <div class="stats">${row('MISS', info.inPool ? 'ON TARGET' : Math.round(info.dist) + ' M')}${row('IMPACT', Math.round(info.kmh) + ' KM/H')}${row('FLIGHT', S.tFly.toFixed(1) + ' S')}</div>
+      <div class="stats">${row('MISS', info.inPool ? 'ON TARGET' : Math.round(info.dist) + ' M')}${row('IMPACT', Math.round(info.kmh) + ' KM/H')}${row('FLIGHT', S.tFly.toFixed(1) + ' S')}</div>${rivalsHtml()}
       <div class="cta">[ ${touch ? 'TAP' : 'R'} ] REDEPLOY</div>`;
   }
 }
@@ -663,7 +741,7 @@ function action() {
   audioInit(); if (AC && AC.state === 'suspended') AC.resume();
   if (S.locked) return;
   if (S.state === 'ready') jump();
-  else if ((S.state === 'dead' || S.state === 'win') && S.tEnd > 1.2) reset();
+  else if ((S.state === 'dead' || S.state === 'win') && S.tEnd > .9) reset();
 }
 addEventListener('keydown', e => {
   const tg = e.target && e.target.tagName;
@@ -673,6 +751,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Space') action();
   if (e.code === 'KeyR' && !S.locked) reset();
+  if (e.code === 'KeyB' && S.state === 'ready' && !S.locked) { botsOn = !botsOn; botsReset(); showTitle(); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -737,6 +816,99 @@ function updateRemotes(dt, t) {
   }
 }
 
+
+// ---------- AI rivals ----------
+const BOT_DEFS = [
+  { name: 'VANTA', color: 0x5fe3ff, skill: .92, weave: .8 },
+  { name: 'KESTREL', color: 0xff4d3a, skill: .74, weave: 1 },
+  { name: 'GHOST', color: 0x9dff6a, skill: .58, weave: .6 },
+];
+let botsOn = true;
+const bots = BOT_DEFS.map((def, i) => {
+  const d = makeDiver(0x15181c, def.color); scene.add(d.yawG);
+  const tag = nameTag(def.name, new THREE.Color(def.color)); scene.add(tag);
+  return { ...def, i, d, tag, pos: new THREE.Vector3(), yaw: 0, pitch: .15, roll: 0, h: 0, v: 0, flare: 0, tFly: 0,
+    state: 'ready', launchAt: 0, res: null, sink: 0, seed: Math.random() * 100, spiral: Math.random() < .5 ? 1 : -1, flareAlt: 20, aimOff: 0 };
+});
+function feed(text, cls) {
+  const f = $('feed'), row = document.createElement('div');
+  row.textContent = text; row.className = cls || ''; f.appendChild(row);
+  while (f.children.length > 5) f.firstChild.remove();
+  setTimeout(() => { row.style.opacity = 0; setTimeout(() => row.remove(), 700); }, 6000);
+}
+function botsReset(rnd) {
+  rnd = rnd || Math.random;
+  for (const b of bots) {
+    b.d.yawG.visible = b.tag.visible = botsOn;
+    b.state = 'ready'; b.res = null; b.sink = 0; b.h = 0; b.v = 0; b.pitch = .15; b.roll = 0; b.flare = 0; b.tFly = 0;
+    const side = [-1, 1, 2][b.i];
+    b.pos.set(side * 5.5 + (S.pos.x > 0 ? -6 : 6), PLAT_TOP + .95, -PLAT / 2 + 1.2 + (b.i === 2 ? 2.4 : 0));
+    b.yaw = S.yaw + (rnd() - .5) * .5;
+    // skill sets how precise the flare and aim are; lower skill = more mistakes
+    b.flareAlt = 20 + (rnd() - .5) * 24 * (1.15 - b.skill);
+    b.aimOff = (rnd() - .5) * 50 * (1.1 - b.skill);
+    b.spiral = rnd() < .5 ? 1 : -1;
+  }
+}
+function botsLaunch(delayBase) {
+  if (!botsOn) return;
+  for (const b of bots) b.launchAt = performance.now() + delayBase + 200 + Math.random() * 1300;
+}
+function botThink(b) {
+  // aim point: pool + per-bot error, shifted upwind so the drift carries the bot onto the target
+  const y = b.pos.y, tLeft = y / Math.max(b.v, 6), wf = .35 + .65 * clamp(y / TOWER_H, 0, 1);
+  const tx = POOL.x + b.aimOff * Math.cos(b.seed) - S.wind.x * wf * tLeft * .8;
+  const tz = POOL.z + b.aimOff * Math.sin(b.seed) - S.wind.y * wf * tLeft * .8;
+  const dx = tx - b.pos.x, dz = tz - b.pos.z, d = Math.hypot(dx, dz);
+  let rel = wrap(Math.atan2(-dx, -dz) - b.yaw);
+  const need = d / Math.max(y, 1);
+  let dive = 0, flare = 0;
+  if (y > 45) {
+    if (need < 1.75) {
+      if (d < 220) rel += b.spiral * clamp((1.85 - need) * 2.2, .5, 1.45);   // too high near target: orbit it
+      else { rel += Math.sin(b.tFly * .7 + b.seed) * b.weave * .9; }          // too high far out: S-turns
+    }
+    if (need < 1.9 && need > 1.0 && d > 220) dive = 1;
+  } else if (need < 1.75) dive = 1;
+  let steer = clamp(-rel * 2.4, -1, 1);
+  const flareAt = b.flareAlt + Math.max(0, b.v - 19) * 1.1;
+  if (y < flareAt && b.tFly > 3) flare = 1;
+  return { dive, flare, steer };
+}
+
+function updateBots(dt, t) {
+  const now = performance.now();
+  for (const b of bots) {
+    if (!botsOn) continue;
+    if (b.state === 'ready' && b.launchAt && now >= b.launchAt) { b.state = 'flying'; b.h = 12; b.v = -2; b.launchAt = 0; }
+    if (b.state === 'flying') {
+      const c = botThink(b);
+      fly(b, c.dive, c.flare, c.steer, dt);
+      const r = impact(b);
+      if (r) {
+        b.state = r.kind; b.res = r.info;
+        feed(b.name + ' · ' + (r.kind === 'win' ? 'IMPACT CONFIRMED · ' + r.info.dist.toFixed(1) + ' M' : r.info.short), r.kind === 'win' ? 'w' : 'd');
+      }
+    }
+    if (b.state === 'win') { b.sink += dt; const ty = b.sink < .5 ? WATER_Y - 2 : WATER_Y - .25; const gy = b.d.yawG.position.y; b.d.yawG.position.set(b.pos.x, gy + (ty - gy) * Math.min(1, dt * 3), b.pos.z); }
+    else b.d.yawG.position.copy(b.pos);
+    b.d.yawG.rotation.y = b.yaw;
+    const mode = b.state === 'ready' ? 'stand' : b.state === 'dead' ? 'limp' : b.state === 'win' ? (b.sink > .5 ? 'victory' : 'fly') : 'fly';
+    poseDiver(b.d, mode, { spd: Math.hypot(b.h, b.v), k: clamp((b.pitch + .05) / 1.35, 0, 1), roll: b.roll, flare: b.flare }, dt, t);
+    b.tag.position.set(b.pos.x, b.pos.y + 1.5, b.pos.z);
+    b.tag.visible = true;
+  }
+}
+function rivalsHtml() {
+  if (!botsOn) return '';
+  const rows = bots.map(b => {
+    if (!b.res) return `<div><span>${b.name}</span><span class="a">STILL IN AIR</span></div>`;
+    return b.state === 'win' ? `<div><span>${b.name}</span><span class="w">POOL · ${b.res.dist.toFixed(1)} M</span></div>`
+      : `<div><span>${b.name}</span><span class="d">${b.res.short}</span></div>`;
+  }).join('');
+  return `<div class="riv">${rows}</div>`;
+}
+
 window.towerDive = Object.assign(window.towerDive || {}, {
   getState: () => ({ pos: { x: S.pos.x, y: S.pos.y, z: S.pos.z }, yaw: S.yaw, pitch: S.pitch, roll: S.roll, state: S.state, alive: S.state !== 'dead' }),
   setRemotePlayers,
@@ -753,48 +925,53 @@ window.towerDive = Object.assign(window.towerDive || {}, {
 if (!('onFinish' in window.towerDive)) window.towerDive.onFinish = null;
 
 // ---------- simulation ----------
+// shared flight model (player and bots): o has pos, yaw, pitch, roll, h, v, flare, tFly
+function fly(o, dive, flare, steer, dt) {
+  o.flare += ((flare ? 1 : 0) - o.flare) * Math.min(1, dt * 5);
+  // pitch param: -0.05 = flare, 0.15 = neutral glide, 1.3 = full forward push (W)
+  const tp = flare ? -.05 : .15 + dive * 1.15;
+  o.pitch += (tp - o.pitch) * Math.min(1, dt * 2.4);
+  o.roll += (steer * .75 - o.roll) * Math.min(1, dt * 2.8);
+  o.yaw -= o.roll * dt * (.45 + o.h / 55);
+  let tH, tV;
+  if (o.pitch < .15) { const u = clamp((o.pitch + .05) / .2, 0, 1); tH = 18 + 20 * u; tV = 8 + 11 * u; }
+  else { const u = clamp((o.pitch - .15) / 1.15, 0, 1); tH = 38 + 20 * u; tV = 19 + 15 * u; }
+  if (flare && o.h < 21) tV = 30; // held the flare too long: stall
+  const rate = o.tFly < 1.5 ? 1.8 : 1.1;
+  o.h += (tH - o.h) * Math.min(1, dt * rate);
+  o.v += (tV - o.v) * Math.min(1, dt * rate);
+  o.v += Math.abs(o.roll) * 3.2 * dt;
+  if (o.tFly > .8) o.v = Math.max(o.v, 3.5);
+  const alt = clamp(o.pos.y / TOWER_H, 0, 1), gust = 1 + .35 * Math.sin(o.tFly * .7) + .2 * Math.sin(o.tFly * 2.3);
+  const wf = (.35 + .65 * alt) * gust;
+  o.pos.x += (-Math.sin(o.yaw) * o.h + S.wind.x * wf) * dt;
+  o.pos.z += (-Math.cos(o.yaw) * o.h + S.wind.y * wf) * dt;
+  o.pos.y -= o.v * dt;
+  o.tFly += dt;
+}
+// returns null while airborne, else { kind: 'win' | 'dead', info }
+function impact(o) {
+  const half = TOWER_W / 2 + 2.2;
+  if (o.pos.y < TOWER_H && Math.abs(o.pos.x) < half && Math.abs(o.pos.z) < half) {
+    const dist = Math.hypot(o.pos.x - POOL.x, o.pos.z - POOL.z);
+    return { kind: 'dead', info: { code: 'STRUCTURE // COLLISION', title: 'Structural<br>Impact', sub: 'You found the tower. The tower won.', short: 'HIT THE TOWER', dist, kmh: Math.hypot(o.h, o.v) * 3.6, floor: o.pos.y, inPool: false } };
+  }
+  const dx = o.pos.x - POOL.x, dz = o.pos.z - POOL.z;
+  const inPool = Math.abs(dx) < POOL_W / 2 - .3 && Math.abs(dz) < POOL_L / 2 - .3;
+  const floor = inPool ? WATER_Y + .2 : .35;
+  if (o.pos.y > floor) return null;
+  o.pos.y = floor;
+  const dist = Math.hypot(dx, dz), kmh = o.v * 3.6;
+  if (inPool) return { kind: 'win', info: { dist, kmh, soft: kmh <= SAFE_KMH, short: 'POOL · ' + dist.toFixed(1) + ' M' } };
+  const miss = Math.round(Math.max(0, dist - Math.min(POOL_W, POOL_L) / 2));
+  return { kind: 'dead', info: { code: 'NO WATER // GROUND CONTACT', title: 'Terminal<br>Impact', sub: `Missed the pool by ${miss} m.`, short: 'MISSED BY ' + miss + ' M', dist, kmh: Math.hypot(o.h, o.v) * 3.6, floor: 0, inPool: false } };
+}
 function step(dt) {
   const dive = key('KeyW', 'ArrowUp'), flare = key('KeyS', 'ArrowDown');
   const steer = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft');
-  S.flare += ((flare ? 1 : 0) - S.flare) * Math.min(1, dt * 5);
-  // pitch param: -0.05 = flare, 0.15 = neutral glide, 1.3 = full forward push (W)
-  const tp = flare ? -.05 : .15 + dive * 1.15;
-  S.pitch += (tp - S.pitch) * Math.min(1, dt * 2.4);
-  S.roll += (steer * .75 - S.roll) * Math.min(1, dt * 2.8);
-  S.yaw -= S.roll * dt * (.45 + S.h / 55);
-  let tH, tV;
-  if (S.pitch < .15) { const u = clamp((S.pitch + .05) / .2, 0, 1); tH = 18 + 20 * u; tV = 8 + 11 * u; }
-  else { const u = clamp((S.pitch - .15) / 1.15, 0, 1); tH = 38 + 20 * u; tV = 19 + 15 * u; }
-  if (flare && S.h < 21) tV = 30; // held the flare too long: stall
-  const rate = S.tFly < 1.5 ? 1.8 : 1.1;
-  S.h += (tH - S.h) * Math.min(1, dt * rate);
-  S.v += (tV - S.v) * Math.min(1, dt * rate);
-  S.v += Math.abs(S.roll) * 3.2 * dt;
-  if (S.tFly > .8) S.v = Math.max(S.v, 3.5);
-  const alt = clamp(S.pos.y / TOWER_H, 0, 1), gust = 1 + .35 * Math.sin(S.tFly * .7) + .2 * Math.sin(S.tFly * 2.3);
-  const wf = (.35 + .65 * alt) * gust;
-  S.pos.x += (-Math.sin(S.yaw) * S.h + S.wind.x * wf) * dt;
-  S.pos.z += (-Math.cos(S.yaw) * S.h + S.wind.y * wf) * dt;
-  S.pos.y -= S.v * dt;
-  S.tFly += dt;
-
-  // tower
-  const half = TOWER_W / 2 + 2.2;
-  if (S.pos.y < TOWER_H && Math.abs(S.pos.x) < half && Math.abs(S.pos.z) < half) {
-    const dist = Math.hypot(S.pos.x - POOL.x, S.pos.z - POOL.z);
-    return finish('dead', { code: 'STRUCTURE // COLLISION', title: 'Structural<br>Impact', sub: 'You found the tower. The tower won.', dist, kmh: Math.hypot(S.h, S.v) * 3.6, floor: S.pos.y, inPool: false });
-  }
-  // ground / water
-  const dx = S.pos.x - POOL.x, dz = S.pos.z - POOL.z;
-  const inPool = Math.abs(dx) < POOL_W / 2 - .3 && Math.abs(dz) < POOL_L / 2 - .3;
-  const floor = inPool ? WATER_Y + .2 : .35;
-  if (S.pos.y <= floor) {
-    S.pos.y = floor;
-    const dist = Math.hypot(dx, dz), kmh = S.v * 3.6;
-    if (inPool && kmh <= SAFE_KMH) return finish('win', { dist, kmh });
-    if (inPool) return finish('dead', { code: 'TARGET HIT // OVERSPEED', title: 'Surface<br>Impact', sub: `Water at ${Math.round(kmh)} km/h is concrete. Flare earlier.`, dist, kmh, floor: WATER_Y, inPool: true });
-    return finish('dead', { code: 'NO WATER // GROUND CONTACT', title: 'Terminal<br>Impact', sub: `Missed the pool by ${Math.round(Math.max(0, dist - Math.min(POOL_W, POOL_L) / 2))} m.`, dist, kmh: Math.hypot(S.h, S.v) * 3.6, floor: 0, inPool: false });
-  }
+  fly(S, dive, flare, steer, dt);
+  const r = impact(S);
+  if (r) finish(r.kind, r.info);
 }
 
 function hud() {
@@ -839,7 +1016,7 @@ try {
   try {
     const { ShaderPass } = await import('three/addons/postprocessing/ShaderPass.js');
     lens = new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, amount: { value: .003 } },
+      uniforms: { tDiffuse: { value: null }, amount: { value: .0006 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: `uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
         void main(){ vec2 d = vUv - 0.5; vec2 o = d * amount * dot(d, d) * 6.0;
@@ -870,9 +1047,9 @@ function adaptQuality(rawDt) {
 }
 
 // storm: rain around the camera + lightning
-const RN = 2200, rPos = new Float32Array(RN * 6), rGeo = new THREE.BufferGeometry();
+const RN = 1100, rPos = new Float32Array(RN * 6), rGeo = new THREE.BufferGeometry();
 rGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
-const rain = new THREE.LineSegments(rGeo, new THREE.LineBasicMaterial({ color: 0x9aa6b2, transparent: true, opacity: .28, depthWrite: false }));
+const rain = new THREE.LineSegments(rGeo, new THREE.LineBasicMaterial({ color: 0x9aa6b2, transparent: true, opacity: .14, depthWrite: false }));
 rain.frustumCulled = false; scene.add(rain);
 const rDrops = Array.from({ length: RN }, () => new THREE.Vector3((Math.random() - .5) * 80, (Math.random() - .5) * 80, (Math.random() - .5) * 80));
 function updateRain(dt) {
@@ -931,11 +1108,12 @@ renderer.setAnimationLoop(() => {
 
   // local diver
   if (S.state === 'win') {
-    me.yawG.position.y += (WATER_Y - 1.8 - me.yawG.position.y) * Math.min(1, dt * 2);
-    if (S.tEnd > 1.4) me.yawG.visible = false;
+    me.yawG.position.x = S.pos.x; me.yawG.position.z = S.pos.z;
+    const ty = S.tEnd < .5 ? WATER_Y - 2 : WATER_Y - .25 + Math.sin(t * 2) * .05;   // plunge, then stand up waist-deep
+    me.yawG.position.y += (ty - me.yawG.position.y) * Math.min(1, dt * (S.tEnd < .5 ? 6 : 2.2));
   } else me.yawG.position.copy(S.pos);
   me.yawG.rotation.y = S.yaw;
-  poseDiver(me, S.state === 'ready' ? 'stand' : S.state === 'dead' ? 'limp' : 'fly', { spd, k, roll: S.roll, flare: S.flare }, dt, t);
+  poseDiver(me, S.state === 'ready' ? 'stand' : S.state === 'dead' ? 'limp' : S.state === 'win' ? (S.tEnd > .5 ? 'victory' : 'fly') : 'fly', { spd, k, roll: S.roll, flare: S.flare }, dt, t);
   if (S.state === 'ready') me.body.position.y = Math.sin(t * 1.3) * .01;
 
   // camera
@@ -945,16 +1123,16 @@ renderer.setAnimationLoop(() => {
     desired.copy(S.pos).addScaledVector(fwd, -5.5).add(new THREE.Vector3(0, 2.2, 0));
     look.copy(S.pos).addScaledVector(fwd, 30).add(new THREE.Vector3(0, -14, 0));
   } else if (S.state === 'flying') {
-    desired.copy(S.pos).addScaledVector(fwd, -7.5 - spd * .02).add(new THREE.Vector3(0, 2.3 + S.v * .025, 0));
-    look.copy(S.pos).addScaledVector(fwd, 16).add(new THREE.Vector3(0, -2 - S.v * .06, 0));
+    desired.copy(S.pos).addScaledVector(fwd, -5.2 - spd * .012).add(new THREE.Vector3(0, 1.5 + S.v * .015, 0));
+    look.copy(S.pos).addScaledVector(fwd, 10).add(new THREE.Vector3(0, -1.2 - S.v * .035, 0));
   } else if (S.state === 'dead') {
     orbit += dt * .18;
     desired.set(corpse.x + Math.cos(orbit) * 13, Math.max(corpse.y, 0) + 6.5, corpse.z + Math.sin(orbit) * 13);
     look.copy(corpse);
   } else {
-    orbit += dt * .12;
-    desired.set(POOL.x + Math.cos(orbit) * 30, 20, POOL.z + Math.sin(orbit) * 30);
-    look.set(S.pos.x, WATER_Y, S.pos.z);
+    orbit += dt * .25;
+    desired.set(S.pos.x + Math.cos(orbit) * 8, WATER_Y + 3.2, S.pos.z + Math.sin(orbit) * 8);
+    look.set(S.pos.x, WATER_Y + .6, S.pos.z);
   }
   const lerpK = 1 - Math.exp(-dt * (S.state === 'flying' ? 5 : 2.2));
   camera.position.lerp(desired, lerpK); camLook.lerp(look, lerpK);
@@ -962,7 +1140,7 @@ renderer.setAnimationLoop(() => {
   const sh = clamp((spd - 25) / 45, 0, 1) * .09 + S.shake * .5;
   camera.position.x += (Math.random() - .5) * sh; camera.position.y += (Math.random() - .5) * sh;
   camera.lookAt(camLook);
-  const fovT = 64 + clamp(spd - 10, 0, 60) * .48;
+  const fovT = 50 + clamp(spd - 10, 0, 60) * .3;
   camera.fov += (fovT - camera.fov) * Math.min(1, dt * 2.5); camera.updateProjectionMatrix();
 
   // light follows player so its shadow marks the ground track
@@ -984,19 +1162,22 @@ renderer.setAnimationLoop(() => {
   }
   sGeo.attributes.position.needsUpdate = true;
   streaks.material.opacity = .35 * intensity;
-  if (lens) lens.uniforms.amount.value = .003 + intensity * .03;
+  if (lens) lens.uniforms.amount.value = .0006 + intensity * .005;
   updateParts(dt);
   if (ripple.material.opacity > 0) { ripple.scale.multiplyScalar(1 + dt * 2.2); ripple.material.opacity = Math.max(0, ripple.material.opacity - dt * .45); }
 
   // ambience
   avMat.color.setRGB(Math.sin(t * 3.2) > .2 ? 1 : .12, .1, .06);
   waterMat.uniforms.time.value = t;
+  poolG.userData.floats.position.y = Math.sin(t * 1.6) * .03;
   beam.material.opacity = .06 + Math.sin(t * 1.4) * .02;
   for (const cl of scene.userData.clouds) { cl.userData.tex.offset.x += S.wind.x * dt * .00004; cl.userData.tex.offset.y += S.wind.y * dt * .00004; }
   sky.position.copy(camera.position);
   updateRain(dt); updateStorm(dt);
 
   updateRemotes(dt, t);
+  updateBots(dt, t);
+  if (S.lastResult && (S.state === 'dead' || S.state === 'win') && botsOn) { const sig = bots.map(b => b.state).join(); if (sig !== S.botSig) { S.botSig = sig; showResult(...S.lastResult); } }
   if (S.state === 'flying') hud();
   if (composer) composer.render(); else renderer.render(scene, camera);
 });

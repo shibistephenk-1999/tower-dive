@@ -1,6 +1,6 @@
 # Tower Dive
 
-Jump off an 800 m brutalist tower with no parachute, glide through the storm, and hit a floodlit pool 900 m out. Enter the water under 60 km/h vertical or it is concrete. Multiplayer: every diver online sees everyone else in the air, with a shared leaderboard.
+Jump off an 800 m brutalist tower with no parachute, glide through the storm, and hit a floodlit pool 900 m out. Land in the pool to survive; flare under 60 km/h for a clean entry and a better rating. Three AI rivals (VANTA, KESTREL, GHOST) dive with you. Multiplayer: every diver online sees everyone else in the air, with a shared leaderboard.
 
 ## Controls
 
@@ -11,6 +11,7 @@ Jump off an 800 m brutalist tower with no parachute, glide through the storm, an
 | S | Flare (bleeds speed; hold too long and you stall) |
 | A / D | Carve left / right |
 | R | Reset |
+| B | Toggle the 3 AI rivals (on title screen) |
 
 Phones get on-screen buttons.
 
