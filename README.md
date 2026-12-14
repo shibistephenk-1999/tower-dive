@@ -1,34 +1,42 @@
 # Tower Dive
 
-A silly 3D browser game: jump off a huge tower and glide into the swimming pool far below. No parachute.
+Jump off an 800 m brutalist tower with no parachute, glide through the storm, and hit a floodlit pool 900 m out. Enter the water under 60 km/h vertical or it is concrete. Multiplayer: every diver online sees everyone else in the air, with a shared leaderboard.
 
-Controls: Space = jump, W = dive, S = flare, A/D = steer, R = restart.
+## Controls
 
-Built with Three.js (loaded from a CDN). Multiplayer uses a small Node server (`server.js`) with WebSockets (`ws`).
+| Key | Action |
+| --- | --- |
+| Space | Jump / redeploy |
+| W | Push forward (faster, steeper) |
+| S | Flare (bleeds speed; hold too long and you stall) |
+| A / D | Carve left / right |
+| R | Reset |
 
-## Run locally
+Phones get on-screen buttons.
+
+## Play locally
+
+Needs Node 18 or newer. There is nothing to install.
 
 ```
-npm install
-npm start
+node server.js
 ```
 
-Open http://localhost:3000 (set `PORT` to change). Open it in several tabs to see other players. Health check: `/healthz`.
+Open http://localhost:3000. Open a second tab to see multiplayer.
 
-## Enabling multiplayer in the page
+## Deploy on Render (free)
 
-`index.html` must load the client script (after the game script that defines `window.towerDive`):
+1. Push this folder to GitHub:
+   ```
+   git init && git add . && git commit -m "Tower Dive" && gh repo create tower-dive --public --source=. --push
+   ```
+2. One-click deploy: https://render.com/deploy?repo=https://github.com/shibistephenk-1999/tower-dive
 
-```html
-<script type="module" src="multiplayer.js"></script>
-```
+Render reads `render.yaml` (Node, free plan, `node server.js`, health check `/healthz`).
 
-The game exposes `window.towerDive` with `getState()`, `setRemotePlayers(list)` and `onFinish`. Without the server the game still works solo.
+## Files
 
-## Deploy on Render
-
-1. Push this repo to GitHub.
-2. In Render choose New > Web Service (or New > Blueprint, which reads `render.yaml`) and select the repo.
-3. Runtime Node, build command `npm install`, start command `npm start`, health check path `/healthz`, plan Free.
-
-Render provides `PORT`; WebSockets work on the same port over wss. Free instances sleep when idle, and the leaderboard is in memory (resets on restart).
+- `index.html`: the game (Three.js from CDN)
+- `multiplayer.js`: browser multiplayer client and leaderboard
+- `server.js`: zero-dependency HTTP + WebSocket server
+- `render.yaml`: Render blueprint

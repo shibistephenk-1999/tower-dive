@@ -1,9 +1,11 @@
 'use strict';
 // Tower Dive server: static files + WebSocket multiplayer on one port.
+// Zero dependencies: run with `node server.js`, no npm install needed.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { WebSocketServer } = require('ws');
+const crypto = require('crypto');
+const { EventEmitter } = require('events');
 
 const ROOT = __dirname;
 const PORT = process.env.PORT || 3000;
@@ -46,8 +48,59 @@ const server = http.createServer((req, res) => {
   });
 });
 
+// ---- minimal WebSocket (RFC 6455) server, text frames only ----
+const MAX_PAYLOAD = 4096;
+class Socket extends EventEmitter {
+  constructor(sock) {
+    super(); this.sock = sock; this.readyState = 1; this.buf = Buffer.alloc(0);
+    sock.setNoDelay(true);
+    sock.on('data', (d) => { this.buf = Buffer.concat([this.buf, d]); if (this.buf.length > 65536) return this.destroy(); this.parse(); });
+    sock.on('close', () => this.finish());
+    sock.on('error', (e) => { this.emit('error', e); this.finish(); });
+  }
+  parse() {
+    for (;;) {
+      const b = this.buf; if (b.length < 2) return;
+      const op = b[0] & 15, masked = (b[1] & 128) !== 0; let len = b[1] & 127, off = 2;
+      if (len === 126) { if (b.length < 4) return; len = b.readUInt16BE(2); off = 4; }
+      else if (len === 127) return this.destroy();
+      if (len > MAX_PAYLOAD) return this.close(1009);
+      const start = off + (masked ? 4 : 0), end = start + len;
+      if (b.length < end) return;
+      const payload = Buffer.from(b.subarray(start, end));
+      if (masked) { const mk = b.subarray(off, off + 4); for (let i = 0; i < payload.length; i++) payload[i] ^= mk[i & 3]; }
+      this.buf = b.subarray(end);
+      if (op === 1) this.emit('message', payload);
+      else if (op === 8) return this.close();
+      else if (op === 9) this.frame(10, payload);
+    }
+  }
+  frame(op, data) {
+    if (this.readyState !== 1) return;
+    const n = data.length; let h;
+    if (n < 126) h = Buffer.from([0x80 | op, n]);
+    else { h = Buffer.alloc(4); h[0] = 0x80 | op; h[1] = 126; h.writeUInt16BE(n, 2); }
+    try { this.sock.write(Buffer.concat([h, data])); } catch (e) {}
+  }
+  send(str) { const d = Buffer.from(str); if (d.length < 65536) this.frame(1, d); }
+  close(code = 1000) {
+    if (this.readyState !== 1) return;
+    const b = Buffer.alloc(2); b.writeUInt16BE(code); this.frame(8, b);
+    this.readyState = 2; this.sock.end(); setTimeout(() => this.destroy(), 2000).unref();
+  }
+  destroy() { this.sock.destroy(); this.finish(); }
+  finish() { if (this.readyState === 3) return; this.readyState = 3; this.emit('close'); }
+}
+const wss = new EventEmitter();
+server.on('upgrade', (req, sock) => {
+  const key = req.headers['sec-websocket-key'];
+  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') return sock.destroy();
+  const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  wss.emit('connection', new Socket(sock));
+});
+
 // ---- multiplayer ----
-const wss = new WebSocketServer({ server, maxPayload: 4096 });
 const players = new Map(); // id -> {id,name,x,y,z,yaw,pitch,roll,alive,ws,joined}
 const board = new Map();   // key -> {name,best,wins,plays}
 let nextId = 1;
@@ -81,7 +134,7 @@ wss.on('connection', (ws) => {
     if (!m || typeof m !== 'object') return;
     if (m.type === 'join') {
       if (me) { me.name = cleanName(m.name); return; }
-      if (players.size >= MAX_PLAYERS) { ws.close(1013, 'full'); return; }
+      if (players.size >= MAX_PLAYERS) { ws.close(1013); return; }
       me = { id: nextId++, name: cleanName(m.name), x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, alive: true, ws };
       players.set(me.id, me);
       send(ws, { type: 'welcome', id: me.id });

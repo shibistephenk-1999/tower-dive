@@ -3,6 +3,6 @@ services:
     name: tower-dive
     runtime: node
     plan: free
-    buildCommand: npm install
-    startCommand: npm start
+    buildCommand: "echo no build needed"
+    startCommand: node server.js
     healthCheckPath: /healthz

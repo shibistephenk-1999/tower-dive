@@ -74,7 +74,7 @@
   <div class="row"><span class="k">G/S</span><span class="v" id="tGs">0</span></div>
   <div class="row"><span class="k">TGT</span><span class="v" id="tTgt">0</span></div>
   <div class="row"><span class="k">WIND</span><span class="v"><span id="tWind">0</span><span id="windArrow">&#8593;</span></span></div>
-  <div class="row"><span class="k">ENTRY MAX</span><span class="v" id="tMax">90 KM/H</span></div>
+  <div class="row"><span class="k">ENTRY MAX</span><span class="v" id="tMax">60 KM/H</span></div>
 </div>
 <div id="tape" class="panel"><div class="ticks"></div><div class="caret"></div><div id="tgt"></div><div id="tgtlbl">TGT</div></div>
 <div id="warn"></div>
@@ -87,15 +87,15 @@
   <button id="tJ" data-k="Space">JUMP</button>
 </div>
 
-<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
 <script type="module">
 import * as THREE from 'three';
 
 // ---------- constants ----------
 const TOWER_H = 800, TOWER_W = 26, PLAT = 38, PLAT_TOP = TOWER_H + 1.2;
-const POOL_DIST = 330, POOL_W = 16, POOL_L = 30, WATER_Y = 0.6;
+const POOL_DIST = 900, POOL_W = 16, POOL_L = 30, WATER_Y = 0.6;
 const POOL = new THREE.Vector3(0, 0, -POOL_DIST);
-const SAFE_KMH = 90;
+const SAFE_KMH = 60;
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -116,9 +116,11 @@ scene.fog = new THREE.FogExp2(0x4a4540, 0.00105);
 const camera = new THREE.PerspectiveCamera(66, innerWidth / innerHeight, 0.3, 9000);
 
 const lines = $('lines'), lg = lines.getContext('2d');
+let composer = null, bloom = null, smaa = null, dpr = Math.min(devicePixelRatio, 2);
 function resize() {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  if (composer) { composer.setPixelRatio(dpr); composer.setSize(innerWidth, innerHeight); }
   lines.width = innerWidth; lines.height = innerHeight;
 }
 addEventListener('resize', resize); resize();
@@ -178,7 +180,7 @@ const plazaMap = makeTex(256, 256, (g, w, h) => {
   noise(g, w, h, '#3a3b3c', 30);
   g.strokeStyle = 'rgba(10,10,10,.55)'; g.lineWidth = 2;
   for (let i = 0; i <= w; i += 64) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, h); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(w, i); g.stroke(); }
-}, 30, 100);
+}, 30, Math.round((POOL_DIST + 90) / 4.2));
 const cityWin = [];
 for (let r = 0; r < 24; r++) for (let c = 0; c < 8; c++) cityWin.push({ x: 14 + c * 30, y: 10 + r * 21, lit: Math.random() < .2, cool: Math.random() < .25 });
 const cityMap = makeTex(256, 512, (g, w, h) => {
@@ -213,11 +215,11 @@ const craterMap = makeTex(256, 256, (g, w, h) => {
 // ---------- sky ----------
 const sky = new THREE.Mesh(new THREE.SphereGeometry(6000, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false,
-  uniforms: { top: { value: new THREE.Color(0x07090c) }, mid: { value: new THREE.Color(0x262a31) }, hor: { value: new THREE.Color(0x6a5442) } },
+  uniforms: { top: { value: new THREE.Color(0x07090c) }, mid: { value: new THREE.Color(0x262a31) }, hor: { value: new THREE.Color(0x6a5442) }, flash: { value: 0 } },
   vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 hor; varying vec3 vP;
+  fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 hor; uniform float flash; varying vec3 vP;
     void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(mid, top, smoothstep(0.0, 0.7, h)) : mid * 0.55;
-      c = mix(c, hor, exp(-abs(h) * 12.0) * 0.9);
+      c = mix(c, hor, exp(-abs(h) * 12.0) * 0.9); c += vec3(0.75, 0.8, 1.0) * flash * (0.35 + 0.65 * smoothstep(-0.1, 0.5, h));
       gl_FragColor = vec4(c, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -233,7 +235,7 @@ for (const [y, op, sc] of [[470, .5, 1], [640, .32, 1.6]]) {
 }
 
 // ---------- lights ----------
-scene.add(new THREE.HemisphereLight(0x8592a0, 0x14110e, 0.6));
+const hemi = new THREE.HemisphereLight(0x8592a0, 0x14110e, 0.6); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffc48e, 2.4);
 const SUN_OFF = new THREE.Vector3(-320, 260, 170);
 sun.castShadow = true;
@@ -245,8 +247,8 @@ scene.add(sun, sun.target);
 // ---------- ground ----------
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), new THREE.MeshStandardMaterial({ map: asphaltMap, color: 0x9a9a9a, roughness: .62, metalness: .15 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-const plaza = new THREE.Mesh(new THREE.PlaneGeometry(120, 420), new THREE.MeshStandardMaterial({ map: plazaMap, roughness: .8, metalness: .05 }));
-plaza.rotation.x = -Math.PI / 2; plaza.position.set(0, 0.03, -170); plaza.receiveShadow = true; scene.add(plaza);
+const plaza = new THREE.Mesh(new THREE.PlaneGeometry(120, POOL_DIST + 90), new THREE.MeshStandardMaterial({ map: plazaMap, roughness: .8, metalness: .05 }));
+plaza.rotation.x = -Math.PI / 2; plaza.position.set(0, 0.03, -POOL_DIST / 2); plaza.receiveShadow = true; scene.add(plaza);
 
 // ---------- tower ----------
 const concrete = new THREE.MeshStandardMaterial({ map: towerMap, emissiveMap: towerEmit, emissive: 0xffffff, emissiveIntensity: 1.3, roughness: .93 });
@@ -291,7 +293,8 @@ beaconTop.position.set(6, PLAT_TOP + 71, 8); scene.add(beaconTop);
   while (i < N) {
     const a = Math.random() * TAU, d = 420 + Math.pow(Math.random(), .7) * 2200;
     p.set(Math.cos(a) * d, 0, Math.sin(a) * d);
-    if (Math.hypot(p.x - POOL.x, p.z - POOL.z) < 160) continue;
+    if (Math.hypot(p.x - POOL.x, p.z - POOL.z) < 180) continue;
+    if (Math.abs(p.x) < 140 && p.z < 60 && p.z > POOL.z - 200) continue; // keep the flight corridor open
     const w = 24 + Math.random() * 50, h = 30 + Math.pow(Math.random(), 2) * 260;
     s.set(w, h, 24 + Math.random() * 50); q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * .4);
     city.setMatrixAt(i++, m.compose(p, q, s));
@@ -340,8 +343,8 @@ for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
 // approach lights from tower to pool
 {
   const g = new THREE.SphereGeometry(.35, 8, 6), m = new THREE.MeshBasicMaterial({ color: 0xffa21a });
-  const n = 2 * 26, inst = new THREE.InstancedMesh(g, m, n), mt = new THREE.Matrix4(); let i = 0;
-  for (let k = 0; k < 26; k++) for (const x of [-12, 12]) { mt.makeTranslation(x, .4, -24 - k * 11); inst.setMatrixAt(i++, mt); }
+  const NL = Math.floor((POOL_DIST - 60) / 11), n = 2 * NL, inst = new THREE.InstancedMesh(g, m, n), mt = new THREE.Matrix4(); let i = 0;
+  for (let k = 0; k < NL; k++) for (const x of [-12, 12]) { mt.makeTranslation(x, .4, -24 - k * 11); inst.setMatrixAt(i++, mt); }
   scene.add(inst);
 }
 
@@ -512,6 +515,7 @@ function sfx(type) {
   try {
     const t = AC.currentTime, s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
     s.buffer = noiseBuf;
+    if (type === 'thunder') { f.type = 'lowpass'; f.frequency.value = 120; g.gain.setValueAtTime(.001, t); g.gain.exponentialRampToValueAtTime(2.5, t + .15); g.gain.exponentialRampToValueAtTime(.001, t + 3); s.connect(f).connect(g).connect(AC.destination); s.start(t, Math.random()); s.stop(t + 3.2); return; }
     if (type === 'splash') { f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = .5; g.gain.setValueAtTime(2.2, t); g.gain.exponentialRampToValueAtTime(.001, t + 1.8); }
     else { f.type = 'lowpass'; f.frequency.value = 220; g.gain.setValueAtTime(4, t); g.gain.exponentialRampToValueAtTime(.001, t + 1.1); }
     s.connect(f).connect(g).connect(AC.destination); s.start(t, Math.random()); s.stop(t + 2);
@@ -532,7 +536,7 @@ const camLook = new THREE.Vector3(), corpse = new THREE.Vector3();
 let orbit = 0;
 
 function reset() {
-  S.state = 'ready'; S.h = 0; S.v = 0; S.pitch = .45; S.roll = 0; S.tFly = 0; S.tEnd = 0; S.shake = 0; S.result = null; S.flare = 0;
+  S.state = 'ready'; S.h = 0; S.v = 0; S.pitch = .15; S.roll = 0; S.tFly = 0; S.tEnd = 0; S.shake = 0; S.result = null; S.flare = 0;
   S.pos.set((Math.random() - .5) * 18, PLAT_TOP + .95, -PLAT / 2 + 1);
   S.yaw = (Math.random() - .5) * 1.2;
   const wa = Math.random() * TAU, ws = 2 + Math.random() * 5.5; S.wind.set(Math.cos(wa) * ws, Math.sin(wa) * ws);
@@ -548,12 +552,12 @@ function showTitle() {
   sc.innerHTML = `<div class="tag">OBJECTIVE // POOL ${POOL_DIST} M OUT</div>
     <h1>Tower<span class="acc">/</span>Dive</h1>
     <div class="sub">${TOWER_H} m &middot; no chute &middot; one target</div>
-    <div class="keys"><b>W</b> dive <b>S</b> flare <b>A</b><b>D</b> carve <b>R</b> reset<br>
+    <div class="keys"><b>W</b> push forward <b>S</b> flare <b>A</b><b>D</b> carve <b>R</b> reset<br>
     Enter the water under ${SAFE_KMH} km/h vertical. Anything else is concrete.</div>
     <div class="cta">[ ${touch ? 'TAP JUMP' : 'SPACE'} ] DEPLOY</div>`;
 }
 function jump() {
-  S.state = 'flying'; S.h = 6; S.v = -2.2; S.tFly = 0;
+  S.state = 'flying'; S.h = 12; S.v = -2; S.tFly = 0;
   $('screen').className = 'hidden';
   $('telemetry').style.display = 'block'; $('tape').style.display = 'block';
 }
@@ -685,16 +689,18 @@ function step(dt) {
   const dive = key('KeyW', 'ArrowUp'), flare = key('KeyS', 'ArrowDown');
   const steer = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft');
   S.flare += ((flare ? 1 : 0) - S.flare) * Math.min(1, dt * 5);
-  const tp = flare ? -.05 : .45 + dive * .85;
-  S.pitch += (tp - S.pitch) * Math.min(1, dt * 2.2);
+  // pitch param: -0.05 = flare, 0.15 = neutral glide, 1.3 = full forward push (W)
+  const tp = flare ? -.05 : .15 + dive * 1.15;
+  S.pitch += (tp - S.pitch) * Math.min(1, dt * 2.4);
   S.roll += (steer * .75 - S.roll) * Math.min(1, dt * 2.8);
-  S.yaw -= S.roll * dt * (.55 + S.h / 45);
-  const k = clamp((S.pitch + .05) / 1.35, 0, 1);
-  const tH = 36 - 31 * k, tV = 12 + 52 * k;
-  S.h += (tH - S.h) * Math.min(1, dt * .75);
-  S.v += (tV - S.v) * Math.min(1, dt * (S.tFly < 1.2 ? 1.4 : .75));
-  if (flare && S.h > 10) { const bleed = (S.h - 10) * dt * .9; S.h -= bleed; S.v -= bleed * 1.7; }
-  if (flare && S.h < 14) S.v += (30 - S.v) * dt * .8; // stall
+  S.yaw -= S.roll * dt * (.45 + S.h / 55);
+  let tH, tV;
+  if (S.pitch < .15) { const u = clamp((S.pitch + .05) / .2, 0, 1); tH = 18 + 20 * u; tV = 8 + 11 * u; }
+  else { const u = clamp((S.pitch - .15) / 1.15, 0, 1); tH = 38 + 20 * u; tV = 19 + 15 * u; }
+  if (flare && S.h < 21) tV = 30; // held the flare too long: stall
+  const rate = S.tFly < 1.5 ? 1.8 : 1.1;
+  S.h += (tH - S.h) * Math.min(1, dt * rate);
+  S.v += (tV - S.v) * Math.min(1, dt * rate);
   S.v += Math.abs(S.roll) * 3.2 * dt;
   if (S.tFly > .8) S.v = Math.max(S.v, 3.5);
   const alt = clamp(S.pos.y / TOWER_H, 0, 1), gust = 1 + .35 * Math.sin(S.tFly * .7) + .2 * Math.sin(S.tFly * 2.3);
@@ -739,10 +745,75 @@ function hud() {
   $('tgt').style.left = px + '%'; $('tgtlbl').style.left = px + '%';
   $('tgtlbl').textContent = Math.abs(rel) > Math.PI / 2 ? (rel > 0 ? '◂ TGT' : 'TGT ▸') : 'TGT ' + Math.round(dist) + 'M';
   const w = $('warn');
-  if (S.state === 'flying' && S.pos.y < 170 && vs > SAFE_KMH) { w.textContent = 'FLARE'; w.className = 'blink'; w.style.display = 'block'; }
+  if (S.state === 'flying' && S.pos.y < 90 && vs > SAFE_KMH) { w.textContent = 'FLARE'; w.className = 'blink'; w.style.display = 'block'; }
   else if (S.state === 'flying' && S.pos.y < TOWER_H && Math.max(Math.abs(S.pos.x), Math.abs(S.pos.z)) < TOWER_W / 2 + 14) { w.textContent = 'STRUCTURE'; w.className = 'red blink'; w.style.display = 'block'; }
-  else if (S.state === 'flying' && S.h < 14 && S.flare > .5) { w.textContent = 'STALL'; w.className = 'red'; w.style.display = 'block'; }
+  else if (S.state === 'flying' && S.h < 21 && S.flare > .5) { w.textContent = 'STALL'; w.className = 'red'; w.style.display = 'block'; }
   else w.style.display = 'none';
+}
+
+// ---------- post-processing (falls back to plain rendering if the addons fail to load) ----------
+try {
+  const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { SMAAPass }] = await Promise.all([
+    import('three/addons/postprocessing/EffectComposer.js'), import('three/addons/postprocessing/RenderPass.js'),
+    import('three/addons/postprocessing/UnrealBloomPass.js'), import('three/addons/postprocessing/OutputPass.js'),
+    import('three/addons/postprocessing/SMAAPass.js')]);
+  composer = new EffectComposer(renderer);
+  composer.setPixelRatio(dpr); composer.setSize(innerWidth, innerHeight);
+  composer.addPass(new RenderPass(scene, camera));
+  bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .75, .55, .82);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+  smaa = new SMAAPass(innerWidth * dpr, innerHeight * dpr);
+  composer.addPass(smaa);
+} catch (e) { console.warn('Post-processing unavailable, using plain render', e); composer = null; }
+
+// adaptive resolution: keep the frame rate high on any machine
+let ftAvg = 16, dprTimer = 0;
+function adaptQuality(rawDt) {
+  ftAvg += (rawDt * 1000 - ftAvg) * .05; dprTimer += rawDt;
+  if (dprTimer < 1.5) return; dprTimer = 0;
+  const max = Math.min(devicePixelRatio, 2); let next = dpr;
+  if (ftAvg > 19) next = Math.max(.6, dpr - .15);
+  else if (ftAvg < 12.5) next = Math.min(max, dpr + .1);
+  if (Math.abs(next - dpr) > .01) {
+    dpr = next; renderer.setPixelRatio(dpr);
+    if (composer) { composer.setPixelRatio(dpr); composer.setSize(innerWidth, innerHeight); }
+    if (bloom) bloom.enabled = dpr > .75 || ftAvg < 22;
+  }
+}
+
+// storm: rain around the camera + lightning
+const RN = 2200, rPos = new Float32Array(RN * 6), rGeo = new THREE.BufferGeometry();
+rGeo.setAttribute('position', new THREE.BufferAttribute(rPos, 3));
+const rain = new THREE.LineSegments(rGeo, new THREE.LineBasicMaterial({ color: 0x9aa6b2, transparent: true, opacity: .28, depthWrite: false }));
+rain.frustumCulled = false; scene.add(rain);
+const rDrops = Array.from({ length: RN }, () => new THREE.Vector3((Math.random() - .5) * 80, (Math.random() - .5) * 80, (Math.random() - .5) * 80));
+function updateRain(dt) {
+  const fall = 26 * dt, c = camera.position, wx = S.wind.x * .12, wz = S.wind.y * .12;
+  for (let i = 0; i < RN; i++) {
+    const d = rDrops[i]; d.y -= fall; d.x += wx * dt * 8; d.z += wz * dt * 8;
+    let x = d.x - c.x, y = d.y - c.y, z = d.z - c.z;
+    if (y < -40) d.y += 80; else if (y > 40) d.y -= 80;
+    if (x < -40) d.x += 80; else if (x > 40) d.x -= 80;
+    if (z < -40) d.z += 80; else if (z > 40) d.z -= 80;
+    if (d.y < 0) d.y += 80;
+    const j = i * 6;
+    rPos[j] = d.x; rPos[j + 1] = d.y; rPos[j + 2] = d.z;
+    rPos[j + 3] = d.x - wx; rPos[j + 4] = d.y + .9 + S.v * .02; rPos[j + 5] = d.z - wz;
+  }
+  rGeo.attributes.position.needsUpdate = true;
+}
+let boltT = 6 + Math.random() * 8, bolt = 0;
+function updateStorm(dt) {
+  boltT -= dt;
+  if (boltT <= 0) {
+    boltT = 7 + Math.random() * 14; bolt = 1;
+    if (AC) setTimeout(() => sfx('thunder'), 400 + Math.random() * 1800);
+  }
+  const f = bolt > 0 ? bolt * (.6 + .4 * Math.sin(bolt * 40)) : 0;
+  bolt = Math.max(0, bolt - dt * 2.4);
+  sky.material.uniforms.flash.value = f;
+  hemi.intensity = .6 + f * 2.2;
 }
 
 // ---------- loop ----------
@@ -753,7 +824,8 @@ camera.position.set(S.pos.x, S.pos.y + 3, S.pos.z + 8);
 camLook.copy(S.pos);
 
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), .05); t += dt;
+  const rawDt = clock.getDelta(), dt = Math.min(rawDt, .05); t += dt;
+  adaptQuality(rawDt);
   if (S.state === 'flying') step(dt);
   if (S.state === 'dead' || S.state === 'win') S.tEnd += dt;
 
@@ -777,7 +849,7 @@ renderer.setAnimationLoop(() => {
     look.copy(S.pos).addScaledVector(fwd, 30).add(new THREE.Vector3(0, -14, 0));
   } else if (S.state === 'flying') {
     desired.copy(S.pos).addScaledVector(fwd, -7.5 - spd * .02).add(new THREE.Vector3(0, 2.3 + S.v * .025, 0));
-    look.copy(S.pos).addScaledVector(fwd, 5).add(new THREE.Vector3(0, -1.2 - S.v * .05, 0));
+    look.copy(S.pos).addScaledVector(fwd, 16).add(new THREE.Vector3(0, -2 - S.v * .06, 0));
   } else if (S.state === 'dead') {
     orbit += dt * .18;
     desired.set(corpse.x + Math.cos(orbit) * 13, Math.max(corpse.y, 0) + 6.5, corpse.z + Math.sin(orbit) * 13);
@@ -824,10 +896,11 @@ renderer.setAnimationLoop(() => {
   beam.material.opacity = .06 + Math.sin(t * 1.4) * .02;
   for (const cl of scene.userData.clouds) { cl.userData.tex.offset.x += S.wind.x * dt * .00004; cl.userData.tex.offset.y += S.wind.y * dt * .00004; }
   sky.position.copy(camera.position);
+  updateRain(dt); updateStorm(dt);
 
   updateRemotes(dt, t);
   if (S.state === 'flying') hud();
-  renderer.render(scene, camera);
+  if (composer) composer.render(); else renderer.render(scene, camera);
 });
 </script>
 <script type="module" src="multiplayer.js"></script>
