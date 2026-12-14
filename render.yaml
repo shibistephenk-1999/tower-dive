@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: tower-dive
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz

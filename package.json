@@ -1,0 +1,10 @@
+{
+  "name": "tower-dive",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tower Dive: jump off a huge tower, glide into a pool. Funny multiplayer.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}
