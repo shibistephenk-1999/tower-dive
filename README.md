@@ -2,6 +2,12 @@
 
 Jump off an 800 m brutalist tower with no parachute, glide through the storm, and hit a floodlit pool 900 m out. Land in the pool to survive; flare under 60 km/h for a clean entry and a better rating. Three AI rivals (VANTA, KESTREL, GHOST) dive with you. Multiplayer: every diver online sees everyone else in the air, with a shared leaderboard.
 
+## ▶ Play now
+
+**[https://tower-dive.onrender.com](https://tower-dive.onrender.com)**
+
+> Hosted on Render's free plan: if nobody has played for a while, the first load can take up to a minute while the server wakes up.
+
 ## Controls
 
 | Key | Action |
